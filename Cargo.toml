@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "laravel-rust-openapi-doc",
+    "laravel-rust-openapi-doc-macros",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.99"
+version = "0.1.0"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/nalejandroveron/laravel-rust-openapi-doc"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+too_many_lines = "allow"
+struct_excessive_bools = "allow"
+doc_markdown = "allow"
