@@ -441,8 +441,7 @@ impl<'a> OpenApiResourceRoutes<'a> {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.resource_tags
-            .extend(tags.into_iter().map(Into::into));
+        self.resource_tags.extend(tags.into_iter().map(Into::into));
         self
     }
 
@@ -672,9 +671,11 @@ impl<'a> OpenApiResourceRoutes<'a> {
         let shallow = self.shape == Shape::Shallow && is_member_action(action);
         let mut uri = Vec::new();
         if !shallow {
-            uri.extend(parents.iter().map(|segment| {
-                format!("/{segment}/{{{}}}", self.segment_parameter_name(segment))
-            }));
+            uri.extend(
+                parents.iter().map(|segment| {
+                    format!("/{segment}/{{{}}}", self.segment_parameter_name(segment))
+                }),
+            );
         }
         uri.push(own);
         uri.push(action_suffix(action).to_owned());
@@ -774,7 +775,11 @@ impl fmt::Debug for OpenApiResourceRoutes<'_> {
             .field("shape", &self.shape)
             .field(
                 "actions",
-                &self.actions.iter().map(|entry| entry.action).collect::<Vec<_>>(),
+                &self
+                    .actions
+                    .iter()
+                    .map(|entry| entry.action)
+                    .collect::<Vec<_>>(),
             )
             .finish_non_exhaustive()
     }

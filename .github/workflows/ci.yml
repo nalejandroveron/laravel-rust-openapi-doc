@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Verify library compiles without optional features
+        run: cargo check -p laravel-rust-openapi-doc --lib
+      - name: Run unit & integration tests
+        run: cargo test --workspace --all-targets
+      - name: Run unit & integration tests (all features)
+        run: cargo test --workspace --all-targets --all-features
+      - name: Run doc tests
+        run: cargo test --workspace --doc --all-features
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build rustdoc without warnings
+        env:
+          RUSTDOCFLAGS: "-Dwarnings"
+        run: cargo doc --workspace --no-deps --all-features
+
+  package:
+    name: Package Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Verify crate archive contents
+        run: |
+          cargo package -p laravel-rust-openapi-doc --list > package-files.txt
+          cat package-files.txt
+          grep -q "LICENSE" package-files.txt
+          grep -q "README.md" package-files.txt
+          cargo package -p laravel-rust-openapi-doc-macros --list > macros-package-files.txt
+          cat macros-package-files.txt
+          grep -q "LICENSE" macros-package-files.txt
+          grep -q "README.md" macros-package-files.txt
+      - name: Verify packaged crates build in isolation
+        run: cargo package --workspace

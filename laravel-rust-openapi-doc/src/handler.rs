@@ -25,9 +25,7 @@ use laravel::view::{Html, View};
 use serde_json::{Value, json};
 
 use crate::schema::{OpenApiSchema, SchemaRegistry};
-use crate::spec::{
-    MediaTypeSpec, ParameterLocation, ParameterSpec, RequestBodySpec, ResponseSpec,
-};
+use crate::spec::{MediaTypeSpec, ParameterLocation, ParameterSpec, RequestBodySpec, ResponseSpec};
 
 /// A route-model binding extracted by a handler (`post: Post` or `Bound<Post>`).
 ///
@@ -228,10 +226,7 @@ impl<T: OpenApiSchema + ValidatesRequest> OpenApiInput for Valid<T> {
             op.response_if_absent("403", ResponseSpec::empty("Forbidden"));
         }
         let err_schema = registry.validation_error_schema();
-        op.response_if_absent(
-            "422",
-            ResponseSpec::json("Validation failed", err_schema),
-        );
+        op.response_if_absent("422", ResponseSpec::json("Validation failed", err_schema));
     }
 }
 
@@ -267,7 +262,10 @@ impl<T: OpenApiSchema + QueryInput> OpenApiInput for Query<T> {
             op.parameter(param);
         }
         if has_required {
-            op.response_if_absent("400", ResponseSpec::empty("Invalid or missing query parameter"));
+            op.response_if_absent(
+                "400",
+                ResponseSpec::empty("Invalid or missing query parameter"),
+            );
         }
     }
 }
@@ -639,5 +637,9 @@ impl_openapi_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11);
 impl_openapi_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12);
 impl_openapi_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13);
 impl_openapi_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14);
-impl_openapi_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15);
-impl_openapi_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16);
+impl_openapi_handler!(
+    A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15
+);
+impl_openapi_handler!(
+    A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16
+);

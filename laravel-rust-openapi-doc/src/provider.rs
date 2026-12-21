@@ -109,7 +109,10 @@ impl ServiceProvider for LaravelRustOpenApiProvider {
         }
     }
 
-    fn boot(&self, app: &Container) -> impl std::future::Future<Output = laravel::Result<()>> + Send {
+    fn boot(
+        &self,
+        app: &Container,
+    ) -> impl std::future::Future<Output = laravel::Result<()>> + Send {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         std::future::ready(validate_openapi_wired(app.config(), &args))
     }
@@ -392,7 +395,11 @@ pub enum WriteOutcome {
 }
 
 /// Write or check `spec` at `path`.
-pub fn sync_openapi_file(path: &Path, spec: &OpenApiSpec, check: bool) -> laravel::Result<WriteOutcome> {
+pub fn sync_openapi_file(
+    path: &Path,
+    spec: &OpenApiSpec,
+    check: bool,
+) -> laravel::Result<WriteOutcome> {
     let mut expected = spec
         .to_json_pretty()
         .map_err(|err| laravel::Error::msg(format!("failed to serialize OpenAPI spec: {err}")))?;
@@ -445,7 +452,10 @@ impl OpenApiGenerateCommand {
 
         match sync_openapi_file(&output_path, &spec, self.check)? {
             WriteOutcome::Written(path) => {
-                console.info(format!("Generated OpenAPI 3.1.0 spec at {}", path.display()));
+                console.info(format!(
+                    "Generated OpenAPI 3.1.0 spec at {}",
+                    path.display()
+                ));
                 Ok(0)
             }
             WriteOutcome::Unchanged(path) => {

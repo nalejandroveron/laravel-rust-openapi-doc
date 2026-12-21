@@ -12,6 +12,7 @@ version = "0.1.0"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/nalejandroveron/laravel-rust-openapi-doc"
+documentation = "https://docs.rs/laravel-rust-openapi-doc"
 
 [workspace.lints.rust]
 missing_docs = "warn"

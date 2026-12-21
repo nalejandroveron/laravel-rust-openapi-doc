@@ -246,10 +246,7 @@ impl SecurityRequirement {
         S: Into<String>,
     {
         let mut schemes = IndexMap::new();
-        schemes.insert(
-            name.into(),
-            scopes.into_iter().map(Into::into).collect(),
-        );
+        schemes.insert(name.into(), scopes.into_iter().map(Into::into).collect());
         Self { schemes }
     }
 
@@ -460,9 +457,10 @@ mod tests {
             adds_unauthorized_response: true,
         };
         assert!(auth_rule.matches("laravel_http::auth::middleware::Authenticate"));
-        assert!(!auth_rule.matches(
-            "laravel_http::auth::middleware::AuthenticateVia<my_app::ApiTokens>"
-        ));
+        assert!(
+            !auth_rule
+                .matches("laravel_http::auth::middleware::AuthenticateVia<my_app::ApiTokens>")
+        );
         assert!(!auth_rule.matches("laravel_http::auth::middleware::RedirectIfAuthenticated"));
 
         let guard_rule = MiddlewareSecurityRule {
@@ -471,12 +469,14 @@ mod tests {
             adds_unauthorized_response: true,
         };
         assert!(guard_rule.matches("my_app::ApiTokens"));
-        assert!(guard_rule.matches(
-            "laravel_http::auth::middleware::AuthenticateVia<my_app::ApiTokens>"
-        ));
-        assert!(!guard_rule.matches(
-            "laravel_http::auth::middleware::AuthenticateVia<my_app::ApiTokensV2>"
-        ));
+        assert!(
+            guard_rule
+                .matches("laravel_http::auth::middleware::AuthenticateVia<my_app::ApiTokens>")
+        );
+        assert!(
+            !guard_rule
+                .matches("laravel_http::auth::middleware::AuthenticateVia<my_app::ApiTokensV2>")
+        );
     }
 
     #[test]
@@ -555,10 +555,9 @@ mod tests {
 
     #[test]
     fn serializes_mutual_tls_security_scheme() {
-        let with_desc = serde_json::to_value(
-            SecurityScheme::mutual_tls("Client TLS certificate").into_spec(),
-        )
-        .unwrap();
+        let with_desc =
+            serde_json::to_value(SecurityScheme::mutual_tls("Client TLS certificate").into_spec())
+                .unwrap();
         assert_eq!(
             with_desc,
             serde_json::json!({

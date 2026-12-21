@@ -472,7 +472,9 @@ fn parse_parameter_arg(
                 if ref_path.is_some() {
                     return Err(syn::Error::new_spanned(
                         key,
-                        format!("`{macro_label}(...)` cannot specify both `ref_path` and `component`"),
+                        format!(
+                            "`{macro_label}(...)` cannot specify both `ref_path` and `component`"
+                        ),
                     ));
                 }
                 input.parse::<Token![=]>()?;
@@ -483,7 +485,9 @@ fn parse_parameter_arg(
                 if ref_path.is_some() {
                     return Err(syn::Error::new_spanned(
                         key,
-                        format!("`{macro_label}(...)` cannot specify both `ref_path` and `component`"),
+                        format!(
+                            "`{macro_label}(...)` cannot specify both `ref_path` and `component`"
+                        ),
                     ));
                 }
                 input.parse::<Token![=]>()?;
@@ -620,11 +624,12 @@ fn parse_parameter_arg(
     let name =
         name.ok_or_else(|| input.error(format!("`{macro_label}(...)` requires `name = \"...\"`")))?;
     let location = location.ok_or_else(|| {
-        input.error("`parameter(...)` requires `in = \"query\" | \"header\" | \"cookie\" | \"path\"`")
+        input.error(
+            "`parameter(...)` requires `in = \"query\" | \"header\" | \"cookie\" | \"path\"`",
+        )
     })?;
 
-    if content_type.is_some()
-        && (style.is_some() || explode.is_some() || allow_reserved.is_some())
+    if content_type.is_some() && (style.is_some() || explode.is_some() || allow_reserved.is_some())
     {
         return Err(input.error(format!(
             "`{macro_label}(...)` cannot combine `content_type` with `style`, `explode`, or `allow_reserved`"
@@ -968,10 +973,11 @@ fn parse_response_link_arg(input: ParseStream<'_>) -> syn::Result<ResponseLinkAr
                         inner.parse::<Token![,]>()?;
                     }
                 }
-                let p_name = p_name
-                    .ok_or_else(|| inner.error("`link(parameter(...))` requires `name = \"...\"`"))?;
-                let p_val =
-                    p_val.ok_or_else(|| inner.error("`link(parameter(...))` requires `value = ...`"))?;
+                let p_name = p_name.ok_or_else(|| {
+                    inner.error("`link(parameter(...))` requires `name = \"...\"`")
+                })?;
+                let p_val = p_val
+                    .ok_or_else(|| inner.error("`link(parameter(...))` requires `value = ...`"))?;
                 parameters.push((p_name, p_val));
             }
             "request_body" => {
@@ -1478,9 +1484,8 @@ fn parse_callback_arg(input: ParseStream<'_>) -> syn::Result<CallbackArg> {
 
     let kind = match (ref_path, expression) {
         (Some(_), Some(_)) => {
-            return Err(input.error(
-                "`callback(...)` cannot combine `ref_path`/`component` with `expression`",
-            ));
+            return Err(input
+                .error("`callback(...)` cannot combine `ref_path`/`component` with `expression`"));
         }
         (Some(ref_path), None) => {
             if method.is_some()
@@ -1571,16 +1576,10 @@ pub(crate) fn expand(args: TokenStream, func: &ItemFn) -> syn::Result<TokenStrea
         .map(expand_parameter_stmt)
         .collect();
 
-    let request_body_stmt = parsed
-        .request_body
-        .as_ref()
-        .map(expand_request_body_stmt);
+    let request_body_stmt = parsed.request_body.as_ref().map(expand_request_body_stmt);
 
-    let response_stmts: Vec<TokenStream> = parsed
-        .responses
-        .iter()
-        .map(expand_response_stmt)
-        .collect();
+    let response_stmts: Vec<TokenStream> =
+        parsed.responses.iter().map(expand_response_stmt).collect();
 
     let external_docs_body = if let Some(docs) = &parsed.external_docs {
         let expr = expand_external_docs_expr(docs);
@@ -1784,7 +1783,9 @@ fn expand_parameter_stmt(param: &ParameterArg) -> TokenStream {
             let schema_expr = if let Some(ty) = schema {
                 quote!(<#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry))
             } else {
-                quote!(::laravel_rust_openapi_doc::__private::serde_json::json!({ "type": "string" }))
+                quote!(
+                    ::laravel_rust_openapi_doc::__private::serde_json::json!({ "type": "string" })
+                )
             };
 
             let base = if let Some(ct) = content_type {
@@ -2331,12 +2332,9 @@ mod tests {
     fn rejects_invalid_callback_arguments() {
         let func = dummy_fn();
 
-        let missing_name = expand(
-            quote!(callback(expression = "{$request.body#/url}")),
-            &func,
-        )
-        .unwrap_err()
-        .to_string();
+        let missing_name = expand(quote!(callback(expression = "{$request.body#/url}")), &func)
+            .unwrap_err()
+            .to_string();
         assert!(missing_name.contains("requires `name = \"...\"`"));
 
         let missing_target = expand(quote!(callback(name = "ev")), &func)
@@ -2357,7 +2355,11 @@ mod tests {
         assert!(mixed_ref_expr.contains("cannot combine `ref_path`/`component` with `expression`"));
 
         let mixed_ref_body = expand(
-            quote!(callback(name = "ev", ref_path = "#/components/callbacks/X", body = Foo)),
+            quote!(callback(
+                name = "ev",
+                ref_path = "#/components/callbacks/X",
+                body = Foo
+            )),
             &func,
         )
         .unwrap_err()
@@ -2365,7 +2367,11 @@ mod tests {
         assert!(mixed_ref_body.contains("cannot also specify"));
 
         let bad_method = expand(
-            quote!(callback(name = "ev", expression = "{$request.body#/url}", method = "connect")),
+            quote!(callback(
+                name = "ev",
+                expression = "{$request.body#/url}",
+                method = "connect"
+            )),
             &func,
         )
         .unwrap_err()
@@ -2483,7 +2489,11 @@ mod tests {
         );
         assert!(
             expand(
-                quote!(query(name = "f", content_type = "application/json", style = "form")),
+                quote!(query(
+                    name = "f",
+                    content_type = "application/json",
+                    style = "form"
+                )),
                 &func
             )
             .unwrap_err()
@@ -2492,7 +2502,11 @@ mod tests {
         );
         assert!(
             expand(
-                quote!(query(name = "q", example = "a", example(name = "b", value = "b"))),
+                quote!(query(
+                    name = "q",
+                    example = "a",
+                    example(name = "b", value = "b")
+                )),
                 &func
             )
             .unwrap_err()
@@ -2501,7 +2515,10 @@ mod tests {
         );
         assert!(
             expand(
-                quote!(query(name = "q", example(name = "e", value = "a", external_value = "https://x"))),
+                quote!(query(
+                    name = "q",
+                    example(name = "e", value = "a", external_value = "https://x")
+                )),
                 &func
             )
             .unwrap_err()
@@ -2528,16 +2545,22 @@ mod tests {
                 .contains("requires `body = ...` or `content_type = \"...\"`")
         );
         assert!(
-            expand(quote!(response(status = 200, content(body = String))), &func)
-                .unwrap_err()
-                .to_string()
-                .contains("requires `content_type = \"...\"`")
+            expand(
+                quote!(response(status = 200, content(body = String))),
+                &func
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("requires `content_type = \"...\"`")
         );
         assert!(
-            expand(quote!(response(status = 200, header(description = "x"))), &func)
-                .unwrap_err()
-                .to_string()
-                .contains("requires `name = \"...\"`")
+            expand(
+                quote!(response(status = 200, header(description = "x"))),
+                &func
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("requires `name = \"...\"`")
         );
     }
 
@@ -2768,7 +2791,11 @@ mod tests {
             expand(
                 quote!(response(
                     status = 200,
-                    header(name = "X-Bad", content_type = "application/json", style = "simple")
+                    header(
+                        name = "X-Bad",
+                        content_type = "application/json",
+                        style = "simple"
+                    )
                 )),
                 &func
             )
@@ -2779,7 +2806,11 @@ mod tests {
 
         assert!(
             expand(
-                quote!(response(status = 404, component = "NotFound", body = String)),
+                quote!(response(
+                    status = 404,
+                    component = "NotFound",
+                    body = String
+                )),
                 &func
             )
             .unwrap_err()

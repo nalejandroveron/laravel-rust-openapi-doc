@@ -91,8 +91,7 @@ pub enum ErrorResponseFormat {
 }
 
 /// Default CDN URL for Scalar's standalone API reference script.
-pub const DEFAULT_SCALAR_SCRIPT_URL: &str =
-    "https://cdn.jsdelivr.net/npm/@scalar/api-reference";
+pub const DEFAULT_SCALAR_SCRIPT_URL: &str = "https://cdn.jsdelivr.net/npm/@scalar/api-reference";
 
 /// Built-in Scalar API Reference themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -852,10 +851,7 @@ impl OpenApiConfig {
 
     /// Map Laravel's session guard (`Authenticate` middleware and `.or_session()` on
     /// `Authenticate::via::<G>()`) to an OpenAPI security requirement.
-    pub fn session_security(
-        &mut self,
-        requirement: impl Into<SecurityRequirement>,
-    ) -> &mut Self {
+    pub fn session_security(&mut self, requirement: impl Into<SecurityRequirement>) -> &mut Self {
         self.middleware_security::<laravel::auth::Authenticate>(requirement)
     }
 
@@ -880,10 +876,7 @@ impl OpenApiConfig {
 
     /// Document inferred `4xx` / `5xx` error responses using a custom `OpenApiSchema` type `T`
     /// and media type (for example `"application/problem+json"` or `"application/json"`).
-    pub fn error_response<T: OpenApiSchema>(
-        &mut self,
-        media_type: impl Into<String>,
-    ) -> &mut Self {
+    pub fn error_response<T: OpenApiSchema>(&mut self, media_type: impl Into<String>) -> &mut Self {
         self.error_response_format = ErrorResponseFormat::Custom {
             media_type: media_type.into(),
             schema: T::schema_ref,

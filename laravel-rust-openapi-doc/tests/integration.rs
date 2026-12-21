@@ -259,7 +259,9 @@ async fn generates_complete_openapi_3_1_spec_from_laravel_routes() {
                             .get("/", runners_index)
                             .summary("List runners")
                             .tag("Runners");
-                        route.post("/avatar", runners_avatar).summary("Upload avatar");
+                        route
+                            .post("/avatar", runners_avatar)
+                            .summary("Upload avatar");
                     });
 
                 // Style B: `.openapi()` directly on Router with nested groups & overrides
@@ -302,7 +304,10 @@ async fn generates_complete_openapi_3_1_spec_from_laravel_routes() {
     );
     assert!(me["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].is_string());
     assert!(me["responses"]["401"].is_object());
-    assert_eq!(me["responses"]["403"]["description"], "Runner token revoked");
+    assert_eq!(
+        me["responses"]["403"]["description"],
+        "Runner token revoked"
+    );
 
     // 2. RunnerDto schema respects #[serde(skip)], Uuid, Timestamp, Option, example
     let runner_schema = &json["components"]["schemas"]["RunnerDto"];
@@ -317,7 +322,10 @@ async fn generates_complete_openapi_3_1_spec_from_laravel_routes() {
         runner_schema["properties"]["last_seen_at"]["type"],
         serde_json::json!(["string", "null"])
     );
-    assert_eq!(runner_schema["properties"]["created_at"]["format"], "date-time");
+    assert_eq!(
+        runner_schema["properties"]["created_at"]["format"],
+        "date-time"
+    );
 
     // 3. Query<ListRunnersQuery> parameters & lenient defaults vs required
     let list_op = &json["paths"]["/api/runners"]["get"];
@@ -338,7 +346,9 @@ async fn generates_complete_openapi_3_1_spec_from_laravel_routes() {
     let reg_op = &json["paths"]["/api/register"]["post"];
     assert_eq!(reg_op["security"], serde_json::json!([]));
     assert!(reg_op["responses"]["201"].is_object());
-    assert!(reg_op["responses"]["422"]["content"]["application/json"]["schema"]["$ref"].is_string());
+    assert!(
+        reg_op["responses"]["422"]["content"]["application/json"]["schema"]["$ref"].is_string()
+    );
     let reg_schema = &json["components"]["schemas"]["RegisterInput"];
     assert_eq!(reg_schema["properties"]["email"]["format"], "email");
     assert_eq!(reg_schema["properties"]["email"]["maxLength"], 255);
@@ -397,7 +407,10 @@ async fn generates_complete_openapi_3_1_spec_from_laravel_routes() {
     let team_op = &json["paths"]["/api/teams/{team}/members/{member_id}"]["get"];
     let team_params = team_op["parameters"].as_array().unwrap();
     let team = team_params.iter().find(|p| p["name"] == "team").unwrap();
-    let member = team_params.iter().find(|p| p["name"] == "member_id").unwrap();
+    let member = team_params
+        .iter()
+        .find(|p| p["name"] == "member_id")
+        .unwrap();
     assert_eq!(team["schema"]["type"], "string");
     assert_eq!(member["schema"]["type"], "integer");
 
@@ -417,7 +430,10 @@ async fn generates_complete_openapi_3_1_spec_from_laravel_routes() {
     let legacy = &json["paths"]["/api/legacy/ping"]["get"];
     assert_eq!(legacy["summary"], "Override summary from route");
     assert_eq!(legacy["deprecated"], true);
-    assert_eq!(legacy["responses"]["503"]["description"], "Service unavailable");
+    assert_eq!(
+        legacy["responses"]["503"]["description"],
+        "Service unavailable"
+    );
 }
 
 #[tokio::test]
@@ -452,10 +468,7 @@ async fn serves_openapi_json_with_etag_and_scalar_docs_ui() {
     assert!(body["paths"]["/api/v1/ping"]["get"].is_object());
 
     let etag = res.header("etag").expect("etag header").to_owned();
-    let cached = app
-        .get("/openapi.json")
-        .header("if-none-match", etag)
-        .await;
+    let cached = app.get("/openapi.json").header("if-none-match", etag).await;
     cached.assert_status(StatusCode::NOT_MODIFIED);
 
     let docs = app.get("/docs").await;
@@ -850,7 +863,9 @@ async fn fixes_laravel_rust_docs_edge_cases() {
         "ok"
     }
 
-    async fn tenant_user_positional(Params((_account, _user)): Params<(String, u64)>) -> &'static str {
+    async fn tenant_user_positional(
+        Params((_account, _user)): Params<(String, u64)>,
+    ) -> &'static str {
         "ok"
     }
 
@@ -908,7 +923,10 @@ async fn fixes_laravel_rust_docs_edge_cases() {
 
     // Authenticate IS treated as authenticated
     let authed_op = &spec["paths"]["/api/profile"]["get"];
-    assert_eq!(authed_op["security"], serde_json::json!([{ "BearerAuth": [] }]));
+    assert_eq!(
+        authed_op["security"],
+        serde_json::json!([{ "BearerAuth": [] }])
+    );
     assert!(authed_op["responses"]["401"].is_object());
 
     // 2, 3, 4, 5, 9. Validation rules & Sometimes
@@ -926,7 +944,10 @@ async fn fixes_laravel_rust_docs_edge_cases() {
     );
     assert_eq!(input["properties"]["display_name"]["maxLength"], 255);
     assert_eq!(input["properties"]["password"]["format"], "password");
-    assert_eq!(input["properties"]["password_confirmation"]["format"], "password");
+    assert_eq!(
+        input["properties"]["password_confirmation"]["format"],
+        "password"
+    );
     assert_eq!(input["properties"]["admin_password"]["format"], "password");
     assert_eq!(input["properties"]["admin_password"]["minLength"], 12);
     assert_eq!(input["properties"]["admin_password"]["maxLength"], 64);
@@ -936,7 +957,10 @@ async fn fixes_laravel_rust_docs_edge_cases() {
             .unwrap()
             .contains("must contain symbols")
     );
-    assert_eq!(input["properties"]["current_password"]["format"], "password");
+    assert_eq!(
+        input["properties"]["current_password"]["format"],
+        "password"
+    );
     assert_eq!(input["properties"]["sku"]["pattern"], "^[A-Z]{3}-[0-9]{4}$");
     // Unicode `alpha` does NOT emit ASCII-only pattern; `ascii, alpha_dash` DOES
     assert!(input["properties"]["unicode_name"]["pattern"].is_null());
@@ -1177,15 +1201,24 @@ async fn supports_direct_model_route_binding_and_custom_route_keys() {
     // 5. Nested models: `{author}` (`int64`) + `{article:slug}` (`string`)
     let nested = &spec["paths"]["/api/authors/{author}/blog/{article}"]["get"];
     let nested_params = nested["parameters"].as_array().unwrap();
-    let author_p = nested_params.iter().find(|p| p["name"] == "author").unwrap();
-    let article_p = nested_params.iter().find(|p| p["name"] == "article").unwrap();
+    let author_p = nested_params
+        .iter()
+        .find(|p| p["name"] == "author")
+        .unwrap();
+    let article_p = nested_params
+        .iter()
+        .find(|p| p["name"] == "article")
+        .unwrap();
     assert_eq!(author_p["schema"]["type"], "integer");
     assert_eq!(article_p["schema"]["type"], "string");
 
     // 6. Direct model + named `Params<SortParam>`
     let comments = &spec["paths"]["/api/articles/{article}/comments/{sort}"]["get"];
     let comment_params = comments["parameters"].as_array().unwrap();
-    let art_c = comment_params.iter().find(|p| p["name"] == "article").unwrap();
+    let art_c = comment_params
+        .iter()
+        .find(|p| p["name"] == "article")
+        .unwrap();
     let sort_c = comment_params.iter().find(|p| p["name"] == "sort").unwrap();
     assert_eq!(art_c["schema"]["type"], "integer");
     assert_eq!(sort_c["schema"]["type"], "string");
@@ -1241,8 +1274,11 @@ async fn supports_builtin_extractors_and_responses() {
         ([(header::CONTENT_TYPE, "text/markdown")], "# Hello".into())
     }
 
-    async fn status_headers_json()
-    -> (StatusCode, [(header::HeaderName, &'static str); 1], Json<RunnerDto>) {
+    async fn status_headers_json() -> (
+        StatusCode,
+        [(header::HeaderName, &'static str); 1],
+        Json<RunnerDto>,
+    ) {
         (
             StatusCode::OK,
             [(header::CACHE_CONTROL, "no-store")],
@@ -1283,8 +1319,10 @@ async fn supports_builtin_extractors_and_responses() {
         )
     }
 
-    async fn append_headers_no_content()
-    -> (AppendHeaders<[(header::HeaderName, &'static str); 1]>, NoContent) {
+    async fn append_headers_no_content() -> (
+        AppendHeaders<[(header::HeaderName, &'static str); 1]>,
+        NoContent,
+    ) {
         (AppendHeaders([(header::SET_COOKIE, "a=1")]), NoContent)
     }
 
@@ -1307,7 +1345,10 @@ async fn supports_builtin_extractors_and_responses() {
     }
 
     async fn status_and_headers_only() -> (StatusCode, [(header::HeaderName, &'static str); 1]) {
-        (StatusCode::NO_CONTENT, [(header::CACHE_CONTROL, "no-store")])
+        (
+            StatusCode::NO_CONTENT,
+            [(header::CACHE_CONTROL, "no-store")],
+        )
     }
 
     async fn status_and_header_map_only() -> (StatusCode, HeaderMap) {
@@ -1380,23 +1421,30 @@ async fn supports_builtin_extractors_and_responses() {
 
     // View
     let view_resp = &spec["paths"]["/api/welcome"]["get"]["responses"]["200"];
-    assert_eq!(view_resp["content"]["text/html"]["schema"]["type"], "string");
+    assert_eq!(
+        view_resp["content"]["text/html"]["schema"]["type"],
+        "string"
+    );
 
     // Tuple responses with headers
     assert_eq!(
-        spec["paths"]["/api/docs/readme"]["get"]["responses"]["200"]["content"]["text/plain"]["schema"]["type"],
+        spec["paths"]["/api/docs/readme"]["get"]["responses"]["200"]["content"]["text/plain"]["schema"]
+            ["type"],
         "string"
     );
     assert_eq!(
-        spec["paths"]["/api/runners/cached"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        spec["paths"]["/api/runners/cached"]["get"]["responses"]["200"]["content"]["application/json"]
+            ["schema"]["$ref"],
         "#/components/schemas/RunnerDto"
     );
     assert_eq!(
-        spec["paths"]["/api/runners/headermap"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        spec["paths"]["/api/runners/headermap"]["get"]["responses"]["200"]["content"]["application/json"]
+            ["schema"]["$ref"],
         "#/components/schemas/RunnerDto"
     );
     assert_eq!(
-        spec["paths"]["/api/runners/headermap"]["post"]["responses"]["201"]["content"]["application/json"]["schema"]["$ref"],
+        spec["paths"]["/api/runners/headermap"]["post"]["responses"]["201"]["content"]["application/json"]
+            ["schema"]["$ref"],
         "#/components/schemas/RunnerDto"
     );
     assert_eq!(
@@ -1404,7 +1452,8 @@ async fn supports_builtin_extractors_and_responses() {
         "No Content"
     );
     assert_eq!(
-        spec["paths"]["/api/runners/vary"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        spec["paths"]["/api/runners/vary"]["get"]["responses"]["200"]["content"]["application/json"]
+            ["schema"]["$ref"],
         "#/components/schemas/RunnerDto"
     );
     assert_eq!(
@@ -1458,7 +1507,10 @@ async fn supports_inertia_extractors_and_page_response() {
 
     let page_resp = &spec["paths"]["/dashboard"]["get"]["responses"]["200"];
     assert_eq!(page_resp["description"], "Inertia page");
-    assert_eq!(page_resp["content"]["text/html"]["schema"]["type"], "string");
+    assert_eq!(
+        page_resp["content"]["text/html"]["schema"]["type"],
+        "string"
+    );
     assert_eq!(
         page_resp["content"]["application/json"]["schema"]["type"],
         "object"
@@ -1607,7 +1659,10 @@ async fn supports_stateless_guard_chains_session_fallback_and_optional_auth() {
 
     // 1. Plain Authenticate::via::<RunnerTokens>() does NOT match Authenticate (`SessionCookie`)
     let single = &spec["paths"]["/api/single"]["get"];
-    assert_eq!(single["security"], serde_json::json!([{ "BearerAuth": [] }]));
+    assert_eq!(
+        single["security"],
+        serde_json::json!([{ "BearerAuth": [] }])
+    );
     assert!(single["responses"]["401"].is_object());
 
     // 2. `.or::<DeviceTokens>()` emits both guards with OR semantics + 401
@@ -2117,7 +2172,10 @@ async fn supports_container_validate_auth_and_authorization_inference() {
         profile_patch["security"],
         serde_json::json!([{ "BearerAuth": [] }])
     );
-    assert_eq!(profile_patch["responses"]["401"]["description"], "Unauthenticated");
+    assert_eq!(
+        profile_patch["responses"]["401"]["description"],
+        "Unauthenticated"
+    );
     assert!(profile_patch["responses"]["403"].is_null());
     assert!(profile_patch["responses"]["422"].is_object());
 
@@ -2127,7 +2185,10 @@ async fn supports_container_validate_auth_and_authorization_inference() {
         profile_put["security"],
         serde_json::json!([{ "BearerAuth": [] }])
     );
-    assert_eq!(profile_put["responses"]["401"]["description"], "Unauthenticated");
+    assert_eq!(
+        profile_put["responses"]["401"]["description"],
+        "Unauthenticated"
+    );
     assert!(profile_put["responses"]["403"].is_null());
 
     // 3. `#[validate(authenticated)]` overrides `.optional()` middleware -> no `{}` and keeps 401
@@ -2136,7 +2197,10 @@ async fn supports_container_validate_auth_and_authorization_inference() {
         profile_opt["security"],
         serde_json::json!([{ "BearerAuth": [] }])
     );
-    assert_eq!(profile_opt["responses"]["401"]["description"], "Unauthenticated");
+    assert_eq!(
+        profile_opt["responses"]["401"]["description"],
+        "Unauthenticated"
+    );
 
     // 4. `#[validate(authorize(...))]` with `Valid<T>` -> infers 403 Forbidden (without forcing 401)
     let post_patch = &spec["paths"]["/api/posts/{post}"]["patch"];
@@ -2283,7 +2347,10 @@ async fn supports_builtin_middleware_and_precognition_inference() {
 
     // 1. Throttle
     let throttled = &spec["paths"]["/api/throttled"]["get"];
-    assert_eq!(throttled["responses"]["429"]["description"], "Too Many Requests");
+    assert_eq!(
+        throttled["responses"]["429"]["description"],
+        "Too Many Requests"
+    );
     assert_eq!(
         throttled["responses"]["429"]["headers"]["Retry-After"]["schema"]["type"],
         "integer"
@@ -2409,7 +2476,13 @@ async fn supports_all_laravel_validate_rules_each_label_and_transform() {
     #[derive(OpenApiSchema)]
     #[validate(anyone)]
     struct FileValidationInput {
-        #[validate(file, image, extensions("jpg", "png"), min_kilobytes(10), max_kilobytes(5120))]
+        #[validate(
+            file,
+            image,
+            extensions("jpg", "png"),
+            min_kilobytes(10),
+            max_kilobytes(5120)
+        )]
         photo: UploadedFile,
         #[validate(file, mimes("application/pdf"))]
         contract: UploadedFile,
@@ -2514,7 +2587,10 @@ async fn supports_all_laravel_validate_rules_each_label_and_transform() {
         decline_reason: Option<String>,
         #[validate(required_with(company), required_with_all(company, signature_name))]
         billing_contact: Option<String>,
-        #[validate(required_without(company), required_without_all(company, billing_contact))]
+        #[validate(
+            required_without(company),
+            required_without_all(company, billing_contact)
+        )]
         personal_id: Option<String>,
         #[validate(
             prohibited_if(plan, "free"),
@@ -2593,8 +2669,7 @@ async fn supports_all_laravel_validate_rules_each_label_and_transform() {
             .contains("allowed MIME types: application/pdf")
     );
     assert_eq!(
-        spec["paths"]["/api/files"]["post"]["requestBody"]["content"]["multipart/form-data"]
-            ["encoding"],
+        spec["paths"]["/api/files"]["post"]["requestBody"]["content"]["multipart/form-data"]["encoding"],
         serde_json::json!({
             "photo": { "contentType": "image/*" },
             "contract": { "contentType": "application/pdf" }
@@ -2646,7 +2721,12 @@ async fn supports_all_laravel_validate_rules_each_label_and_transform() {
             .unwrap()
             .contains("must differ from `email`")
     );
-    assert!(props["mac"]["pattern"].as_str().unwrap().contains("[0-9A-Fa-f]{4}"));
+    assert!(
+        props["mac"]["pattern"]
+            .as_str()
+            .unwrap()
+            .contains("[0-9A-Fa-f]{4}")
+    );
     assert_eq!(props["raw_json"]["contentMediaType"], "application/json");
     assert_eq!(props["handle"]["not"]["pattern"], "^admin");
     assert_eq!(props["endpoint"]["format"], "uri");
@@ -2753,7 +2833,12 @@ async fn supports_all_laravel_validate_rules_each_label_and_transform() {
 
     // Lists & Maps (`each`, `contains`, `doesnt_contain`, `list`, `allowed_keys`, `required_keys`)
     let tags = &props["tags"];
-    assert!(tags["description"].as_str().unwrap().contains("must be a list"));
+    assert!(
+        tags["description"]
+            .as_str()
+            .unwrap()
+            .contains("must be a list")
+    );
     assert_eq!(
         tags["allOf"],
         serde_json::json!([
@@ -2811,12 +2896,17 @@ async fn supports_all_laravel_validate_rules_each_label_and_transform() {
     assert!(po_desc.contains("must be present if `plan` is \"enterprise\""));
     assert!(po_desc.contains("must be present unless `plan` is \"free\""));
     assert!(po_desc.contains("must be present when any of `company` is present"));
-    assert!(po_desc.contains("must be present when all of `company`, `billing_contact` are present"));
+    assert!(
+        po_desc.contains("must be present when all of `company`, `billing_contact` are present")
+    );
     let internal_desc = props["internal_code"]["description"].as_str().unwrap();
     assert!(internal_desc.contains("must be omitted if `plan` is \"free\""));
     assert!(internal_desc.contains("must be omitted unless `plan` is \"enterprise\""));
     assert!(internal_desc.contains("must be omitted when any of `personal_id` is present"));
-    assert!(internal_desc.contains("must be omitted when all of `personal_id`, `decline_reason` are present"));
+    assert!(
+        internal_desc
+            .contains("must be omitted when all of `personal_id`, `decline_reason` are present")
+    );
     assert!(
         props["sla_accepted"]["description"]
             .as_str()
@@ -2979,10 +3069,7 @@ async fn supports_richer_laravel_types_optional_paths_pagination_errors_and_rout
         dto_props["target"]["properties"]["type"]["enum"],
         serde_json::json!(["morph_post", "clip"])
     );
-    assert_eq!(
-        dto_props["target"]["properties"]["id"]["format"],
-        "int64"
-    );
+    assert_eq!(dto_props["target"]["properties"]["id"]["format"], "int64");
 
     // ExactDuration & std::time::Duration
     for field in ["timeout", "raw_duration"] {
@@ -3000,8 +3087,7 @@ async fn supports_richer_laravel_types_optional_paths_pagination_errors_and_rout
         let base_op = &spec["paths"][base]["get"];
         assert!(base_op.is_object(), "expected expanded base path {base}");
         assert!(
-            base_op["parameters"].is_null()
-                || base_op["parameters"].as_array().unwrap().is_empty(),
+            base_op["parameters"].is_null() || base_op["parameters"].as_array().unwrap().is_empty(),
             "{base} should have no path parameters"
         );
 
@@ -3139,8 +3225,8 @@ async fn supports_richer_laravel_types_optional_paths_pagination_errors_and_rout
 
     let problem_spec = openapi_spec(&problem_app).await.to_value().unwrap();
     assert_eq!(
-        problem_spec["paths"]["/api/protected/{post}"]["get"]["responses"]["401"]["content"]
-            ["application/problem+json"]["schema"]["$ref"],
+        problem_spec["paths"]["/api/protected/{post}"]["get"]["responses"]["401"]["content"]["application/problem+json"]
+            ["schema"]["$ref"],
         "#/components/schemas/ProblemDetails"
     );
     assert_eq!(
@@ -3171,8 +3257,8 @@ async fn supports_richer_laravel_types_optional_paths_pagination_errors_and_rout
 
     let custom_err_spec = openapi_spec(&custom_err_app).await.to_value().unwrap();
     assert_eq!(
-        custom_err_spec["paths"]["/api/protected/{post}"]["get"]["responses"]["401"]["content"]
-            ["application/problem+json"]["schema"]["$ref"],
+        custom_err_spec["paths"]["/api/protected/{post}"]["get"]["responses"]["401"]["content"]["application/problem+json"]
+            ["schema"]["$ref"],
         "#/components/schemas/CustomProblem"
     );
 
@@ -3256,7 +3342,9 @@ async fn emits_oauth2_mutual_tls_and_generic_http_security_schemes() {
                         SecurityRequirement::scheme("ClientCert")
                             .and_scoped("OAuth2", ["write:runners", "service:sync"]),
                     );
-                    route.get("/digest-ping", legacy_ping).security("DigestAuth");
+                    route
+                        .get("/digest-ping", legacy_ping)
+                        .security("DigestAuth");
                 });
             });
         })
@@ -3366,7 +3454,9 @@ async fn supports_server_variables_domain_servers_and_path_operation_overrides()
         "ok"
     }
 
-    async fn positional_region_item(Params((_region, _item)): Params<(Region, u64)>) -> &'static str {
+    async fn positional_region_item(
+        Params((_region, _item)): Params<(Region, u64)>,
+    ) -> &'static str {
         "ok"
     }
 
@@ -3422,7 +3512,10 @@ async fn supports_server_variables_domain_servers_and_path_operation_overrides()
                                 .enum_values(["prod", "staging"])
                                 .description("Environment"),
                         )
-                        .variable("port", ServerVariable::new("443").enum_values(["443", "8443"])),
+                        .variable(
+                            "port",
+                            ServerVariable::new("443").enum_values(["443", "8443"]),
+                        ),
                 )
                 .server(
                     Server::new("https://{tenant}.example.com")
@@ -3477,9 +3570,7 @@ async fn supports_server_variables_domain_servers_and_path_operation_overrides()
                 // 6. Explicit group-level, nested-group, route-level, and resource-level server overrides
                 route
                     .openapi()
-                    .server(
-                        Server::new("https://edge.example.com").description("Edge cluster"),
-                    )
+                    .server(Server::new("https://edge.example.com").description("Edge cluster"))
                     .group(|route| {
                         route.get("/edge-status", tenant_dashboard);
                         route.post("/upload", upload_artifact).server(
@@ -3821,9 +3912,12 @@ async fn supports_openapi_3_1_webhooks_callbacks_and_reusable_components() {
                     PathItem::new()
                         .summary("Order fulfillment webhook")
                         .parameter(
-                            ParameterSpec::header("X-Signature", serde_json::json!({ "type": "string" }))
-                                .description("HMAC-SHA256 webhook signature")
-                                .required(true),
+                            ParameterSpec::header(
+                                "X-Signature",
+                                serde_json::json!({ "type": "string" }),
+                            )
+                            .description("HMAC-SHA256 webhook signature")
+                            .required(true),
                         )
                         .post(
                             OperationSpec::new()
@@ -3969,13 +4063,13 @@ async fn supports_openapi_3_1_webhooks_callbacks_and_reusable_components() {
         serde_json::json!({ "$ref": "#/components/pathItems/OrderCancelledHook" })
     );
     assert_eq!(
-        spec["components"]["pathItems"]["OrderCancelledHook"]["post"]["requestBody"]["content"]
-            ["application/json"]["schema"]["$ref"],
+        spec["components"]["pathItems"]["OrderCancelledHook"]["post"]["requestBody"]["content"]["application/json"]
+            ["schema"]["$ref"],
         "#/components/schemas/OrderCancelledEvent"
     );
     assert_eq!(
-        spec["components"]["callbacks"]["AuditCallback"]["{$request.header.X-Audit-Url}"]["post"]
-            ["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        spec["components"]["callbacks"]["AuditCallback"]["{$request.header.X-Audit-Url}"]["post"]["requestBody"]
+            ["content"]["application/json"]["schema"]["$ref"],
         "#/components/schemas/AuditPingEvent"
     );
 
@@ -3987,13 +4081,13 @@ async fn supports_openapi_3_1_webhooks_callbacks_and_reusable_components() {
         "callbacks.job_completed"
     );
     assert_eq!(
-        lifecycle["{$request.body#/successUrl}"]["post"]["requestBody"]["content"]
-            ["application/json"]["schema"]["$ref"],
+        lifecycle["{$request.body#/successUrl}"]["post"]["requestBody"]["content"]["application/json"]
+            ["schema"]["$ref"],
         "#/components/schemas/JobCompletedEvent"
     );
     assert_eq!(
-        lifecycle["{$request.body#/successUrl}"]["post"]["responses"]["202"]["content"]
-            ["application/json"]["schema"]["$ref"],
+        lifecycle["{$request.body#/successUrl}"]["post"]["responses"]["202"]["content"]["application/json"]
+            ["schema"]["$ref"],
         "#/components/schemas/WebhookAck"
     );
     assert_eq!(
@@ -4001,8 +4095,8 @@ async fn supports_openapi_3_1_webhooks_callbacks_and_reusable_components() {
         "Export failed"
     );
     assert_eq!(
-        lifecycle["{$request.body#/failureUrl}"]["put"]["requestBody"]["content"]
-            ["application/json"]["schema"]["$ref"],
+        lifecycle["{$request.body#/failureUrl}"]["put"]["requestBody"]["content"]["application/json"]
+            ["schema"]["$ref"],
         "#/components/schemas/JobFailedEvent"
     );
     assert_eq!(
@@ -4037,17 +4131,20 @@ async fn supports_openapi_3_1_webhooks_callbacks_and_reusable_components() {
     // 3. Fluent `.callback_with(...)`
     let sub_callbacks = &spec["paths"]["/api/subscriptions"]["post"]["callbacks"];
     assert_eq!(
-        sub_callbacks["onProgress"]["{$request.body#/progressUrl}"]["post"]["requestBody"]
-            ["content"]["application/json"]["schema"]["$ref"],
+        sub_callbacks["onProgress"]["{$request.body#/progressUrl}"]["post"]["requestBody"]["content"]
+            ["application/json"]["schema"]["$ref"],
         "#/components/schemas/JobProgressEvent"
     );
 
     // 4. Resource action callbacks (only attached to the specified actions)
-    assert!(spec["paths"]["/api/async-jobs"]["get"].get("callbacks").is_none());
+    assert!(
+        spec["paths"]["/api/async-jobs"]["get"]
+            .get("callbacks")
+            .is_none()
+    );
     assert_eq!(
-        spec["paths"]["/api/async-jobs"]["post"]["callbacks"]["onJobProgress"]
-            ["{$request.body#/callbackUrl}"]["post"]["requestBody"]["content"]["application/json"]
-            ["schema"]["$ref"],
+        spec["paths"]["/api/async-jobs"]["post"]["callbacks"]["onJobProgress"]["{$request.body#/callbackUrl}"]
+            ["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"],
         "#/components/schemas/JobProgressEvent"
     );
     for method in ["put", "patch"] {
@@ -4075,8 +4172,8 @@ async fn supports_openapi_3_1_webhooks_callbacks_and_reusable_components() {
     assert_eq!(webhook_only_spec["openapi"], "3.1.0");
     assert!(webhook_only_spec["paths"].as_object().unwrap().is_empty());
     assert_eq!(
-        webhook_only_spec["webhooks"]["order.created"]["post"]["requestBody"]["content"]
-            ["application/json"]["schema"]["$ref"],
+        webhook_only_spec["webhooks"]["order.created"]["post"]["requestBody"]["content"]["application/json"]
+            ["schema"]["$ref"],
         "#/components/schemas/OrderCreatedEvent"
     );
     assert!(webhook_only_spec["components"]["schemas"]["OrderCreatedEvent"].is_object());
@@ -4163,7 +4260,9 @@ async fn emits_openapi_discriminator_for_tagged_enums() {
     enum JobEvent {
         Queued,
         CardPaid(CardPayment),
-        Failed { reason: String },
+        Failed {
+            reason: String,
+        },
         #[serde(rename = "coords")]
         Coordinates(i32, i32),
         #[serde(skip)]
@@ -4325,9 +4424,18 @@ async fn emits_openapi_discriminator_for_tagged_enums() {
     let mixed_one_of = mixed["oneOf"].as_array().unwrap();
     assert_eq!(mixed_one_of.len(), 6);
     // Inline struct payload injects tag directly into properties & required
-    assert_eq!(mixed_one_of[4]["properties"]["kind"], serde_json::json!({ "const": "inline" }));
-    assert_eq!(mixed_one_of[4]["properties"]["code"], serde_json::json!({ "type": "string" }));
-    assert_eq!(mixed_one_of[4]["required"], serde_json::json!(["kind", "code"]));
+    assert_eq!(
+        mixed_one_of[4]["properties"]["kind"],
+        serde_json::json!({ "const": "inline" })
+    );
+    assert_eq!(
+        mixed_one_of[4]["properties"]["code"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        mixed_one_of[4]["required"],
+        serde_json::json!(["kind", "code"])
+    );
     // HashMap payload (no `properties`) wraps in `allOf` with tag const
     assert_eq!(
         mixed_one_of[5]["allOf"][0],
@@ -4387,7 +4495,10 @@ async fn emits_openapi_discriminator_for_tagged_enums() {
             "required": ["type", "payload"]
         })
     );
-    assert_eq!(job_one_of[3]["properties"]["type"], serde_json::json!({ "const": "coords" }));
+    assert_eq!(
+        job_one_of[3]["properties"]["type"],
+        serde_json::json!({ "const": "coords" })
+    );
 
     // 5. Generic internally tagged enum
     assert_eq!(
@@ -4442,9 +4553,7 @@ async fn emits_multipart_and_form_encoding_objects() {
     };
 
     #[derive(Debug, Clone, Deserialize, Serialize, OpenApiSchema)]
-    struct ChecksumAlgorithm(
-        #[validate(one_of(["sha256", "sha512"]))] String,
-    );
+    struct ChecksumAlgorithm(#[validate(one_of(["sha256", "sha512"]))] String);
 
     #[laravel::input]
     #[derive(Debug, OpenApiSchema)]
@@ -4606,8 +4715,7 @@ async fn emits_multipart_and_form_encoding_objects() {
     let spec = openapi_spec(&app).await.to_value().unwrap();
 
     // 1. Rich multipart upload: automatic inference + explicit `#[openapi(encoding(...))]` + flatten + rename_all
-    let rich_media = &spec["paths"]["/api/uploads/rich"]["post"]["requestBody"]["content"]
-        ["multipart/form-data"];
+    let rich_media = &spec["paths"]["/api/uploads/rich"]["post"]["requestBody"]["content"]["multipart/form-data"];
     assert_eq!(
         rich_media["schema"],
         serde_json::json!({ "$ref": "#/components/schemas/RichMultipartUpload" })
@@ -4662,8 +4770,7 @@ async fn emits_multipart_and_form_encoding_objects() {
     );
 
     // 2. `Form<T>` emits `application/x-www-form-urlencoded` with encoding styles (including `#[serde(flatten)]`)
-    let form_media = &spec["paths"]["/api/forms/filter"]["post"]["requestBody"]["content"]
-        ["application/x-www-form-urlencoded"];
+    let form_media = &spec["paths"]["/api/forms/filter"]["post"]["requestBody"]["content"]["application/x-www-form-urlencoded"];
     assert_eq!(
         form_media["schema"],
         serde_json::json!({ "$ref": "#/components/schemas/FilterForm" })
@@ -4695,8 +4802,7 @@ async fn emits_multipart_and_form_encoding_objects() {
     assert!(json_media.get("encoding").is_none());
 
     // 4. Route-level `.encoding(...)` / `.encodings(...)` attach to inferred multipart bodies
-    let avatar_media = &spec["paths"]["/api/uploads/avatar"]["post"]["requestBody"]["content"]
-        ["multipart/form-data"];
+    let avatar_media = &spec["paths"]["/api/uploads/avatar"]["post"]["requestBody"]["content"]["multipart/form-data"];
     assert_eq!(
         avatar_media["encoding"],
         serde_json::json!({
@@ -4865,9 +4971,7 @@ async fn supports_parameter_serialization_content_declarations_and_non_json_resp
         Response::default()
     }
 
-    #[openapi(
-        header(name = "X-Tenant-Id", description = "Handler tenant header", required),
-    )]
+    #[openapi(header(name = "X-Tenant-Id", description = "Handler tenant header", required))]
     async fn show_item() -> Json<ReportDto> {
         Json(ReportDto {
             id: Uuid::nil(),
@@ -4901,9 +5005,12 @@ async fn supports_parameter_serialization_content_declarations_and_non_json_resp
                 route
                     .openapi()
                     .parameter(
-                        ParameterSpec::header("X-Api-Version", serde_json::json!({ "type": "string" }))
-                            .description("Group-level API version header")
-                            .example(serde_json::json!("2026-01")),
+                        ParameterSpec::header(
+                            "X-Api-Version",
+                            serde_json::json!({ "type": "string" }),
+                        )
+                        .description("Group-level API version header")
+                        .example(serde_json::json!("2026-01")),
                     )
                     .group(|route| {
                         route.get("/reports", search_reports);
@@ -4922,12 +5029,12 @@ async fn supports_parameter_serialization_content_declarations_and_non_json_resp
                                 .description("Route-overridden tenant header")
                                 .required(true),
                             )
-                            .header_param::<Uuid>(
-                                "X-Idempotency-Key",
-                                "Idempotency token",
+                            .header_param::<Uuid>("X-Idempotency-Key", "Idempotency token", false)
+                            .cookie_param::<String>(
+                                "session_region",
+                                "Sticky routing region",
                                 false,
                             )
-                            .cookie_param::<String>("session_region", "Sticky routing region", false)
                             .query_param::<u32>("limit", "Max rows to return", false)
                             .parameter_with(|registry| {
                                 ParameterSpec::with_content(
@@ -4969,25 +5076,18 @@ async fn supports_parameter_serialization_content_declarations_and_non_json_resp
 
                         // Optional trailing path parameter override should only appear on `/archive/{year}`,
                         // not on `/archive`.
-                        route
-                            .get("/archive/{year?}", archive_entries)
-                            .parameter(
-                                ParameterSpec::path(
-                                    "year",
-                                    serde_json::json!({ "type": "integer" }),
-                                )
+                        route.get("/archive/{year?}", archive_entries).parameter(
+                            ParameterSpec::path("year", serde_json::json!({ "type": "integer" }))
                                 .description("Archive year")
                                 .style(ParameterStyle::Label)
                                 .named_example("y2026", ExampleSpec::new(serde_json::json!(2026))),
-                            );
+                        );
 
                         // Resource-level `.parameter(...)` and `.parameter_for(...)`
                         route
                             .resource(
                                 "widgets",
-                                OpenApiResource::new()
-                                    .index(widget_index)
-                                    .show(widget_show),
+                                OpenApiResource::new().index(widget_index).show(widget_show),
                             )
                             .parameter(
                                 ParameterSpec::header(
@@ -5070,7 +5170,10 @@ async fn supports_parameter_serialization_content_declarations_and_non_json_resp
         .find(|p| p["name"] == "X-Request-Id" && p["in"] == "header")
         .expect("X-Request-Id header");
     assert_eq!(req_id["required"], true);
-    assert_eq!(req_id["schema"], serde_json::json!({ "type": "string", "format": "uuid" }));
+    assert_eq!(
+        req_id["schema"],
+        serde_json::json!({ "type": "string", "format": "uuid" })
+    );
     assert_eq!(req_id["example"], "550e8400-e29b-41d4-a716-446655440000");
 
     let cookie = report_params
@@ -5176,10 +5279,16 @@ async fn supports_parameter_serialization_content_declarations_and_non_json_resp
     assert!(item_params.iter().any(|p| p["name"] == "X-Idempotency-Key"
         && p["in"] == "header"
         && p["schema"]["format"] == "uuid"));
-    assert!(item_params.iter().any(|p| p["name"] == "session_region" && p["in"] == "cookie"));
-    assert!(item_params.iter().any(|p| p["name"] == "limit"
-        && p["in"] == "query"
-        && p["schema"]["type"] == "integer"));
+    assert!(
+        item_params
+            .iter()
+            .any(|p| p["name"] == "session_region" && p["in"] == "cookie")
+    );
+    assert!(
+        item_params.iter().any(|p| p["name"] == "limit"
+            && p["in"] == "query"
+            && p["schema"]["type"] == "integer")
+    );
     let adv = item_params
         .iter()
         .find(|p| p["name"] == "advanced_filter" && p["in"] == "query")
@@ -5197,7 +5306,10 @@ async fn supports_parameter_serialization_content_declarations_and_non_json_resp
         serde_json::json!({ "$ref": "#/components/schemas/ReportDto" })
     );
     assert_eq!(item_200["headers"]["ETag"]["required"], true);
-    assert_eq!(item_200["headers"]["X-Trace-Id"]["schema"]["format"], "uuid");
+    assert_eq!(
+        item_200["headers"]["X-Trace-Id"]["schema"]["format"],
+        "uuid"
+    );
 
     // Route `.media_response` and `.response_with`
     assert_eq!(
@@ -5208,7 +5320,10 @@ async fn supports_parameter_serialization_content_declarations_and_non_json_resp
         item_op["responses"]["406"]["content"]["application/problem+json"]["schema"],
         serde_json::json!({ "$ref": "#/components/schemas/ProblemDto" })
     );
-    assert_eq!(item_op["responses"]["406"]["headers"]["Vary"]["example"], "Accept");
+    assert_eq!(
+        item_op["responses"]["406"]["headers"]["Vary"]["example"],
+        "Accept"
+    );
 
     // 4. Optional path parameter override only attaches to `/api/archive/{year}`, not `/api/archive`
     let archive_base_params = spec["paths"]["/api/archive"]["get"]["parameters"]
@@ -5231,15 +5346,35 @@ async fn supports_parameter_serialization_content_declarations_and_non_json_resp
     let widget_index_params = spec["paths"]["/api/widgets"]["get"]["parameters"]
         .as_array()
         .unwrap();
-    assert!(widget_index_params.iter().any(|p| p["name"] == "X-Api-Version" && p["in"] == "header"));
-    assert!(widget_index_params.iter().any(|p| p["name"] == "X-Widget-Scope" && p["in"] == "header"));
-    assert!(!widget_index_params.iter().any(|p| p["name"] == "include_deleted"));
+    assert!(
+        widget_index_params
+            .iter()
+            .any(|p| p["name"] == "X-Api-Version" && p["in"] == "header")
+    );
+    assert!(
+        widget_index_params
+            .iter()
+            .any(|p| p["name"] == "X-Widget-Scope" && p["in"] == "header")
+    );
+    assert!(
+        !widget_index_params
+            .iter()
+            .any(|p| p["name"] == "include_deleted")
+    );
 
     let widget_show_params = spec["paths"]["/api/widgets/{widget}"]["get"]["parameters"]
         .as_array()
         .unwrap();
-    assert!(widget_show_params.iter().any(|p| p["name"] == "X-Widget-Scope" && p["in"] == "header"));
-    assert!(widget_show_params.iter().any(|p| p["name"] == "include_deleted" && p["in"] == "query"));
+    assert!(
+        widget_show_params
+            .iter()
+            .any(|p| p["name"] == "X-Widget-Scope" && p["in"] == "header")
+    );
+    assert!(
+        widget_show_params
+            .iter()
+            .any(|p| p["name"] == "include_deleted" && p["in"] == "query")
+    );
 }
 
 #[tokio::test]
@@ -5395,8 +5530,7 @@ async fn supports_example_objects_component_examples_and_request_body_metadata()
                     ),
                     (
                         "UsRegion",
-                        ExampleSpec::new(serde_json::json!("us-east-1"))
-                            .summary("US East region"),
+                        ExampleSpec::new(serde_json::json!("us-east-1")).summary("US East region"),
                     ),
                 ]);
         })
@@ -5417,10 +5551,7 @@ async fn supports_example_objects_component_examples_and_request_body_metadata()
                             "name": "FluentCo",
                             "owner_email": "fluent@example.com"
                         }))
-                        .response_example(
-                            "201",
-                            serde_json::json!({ "id": 3, "name": "FluentCo" }),
-                        )
+                        .response_example("201", serde_json::json!({ "id": 3, "name": "FluentCo" }))
                         .response_named_example(
                             "422",
                             "missing_name",
@@ -5496,7 +5627,11 @@ async fn supports_example_objects_component_examples_and_request_body_metadata()
         named_body["content"]["application/json"]["schema"],
         serde_json::json!({ "$ref": "#/components/schemas/CreateProjectInput" })
     );
-    assert!(named_body["content"]["application/json"].get("example").is_none());
+    assert!(
+        named_body["content"]["application/json"]
+            .get("example")
+            .is_none()
+    );
     assert_eq!(
         named_body["content"]["application/json"]["examples"]["minimal"],
         serde_json::json!({
@@ -5531,11 +5666,18 @@ async fn supports_example_objects_component_examples_and_request_body_metadata()
         quick_body["content"]["application/json"]["example"],
         serde_json::json!({ "name": "Quick", "owner_email": "quick@example.com" })
     );
-    assert!(quick_body["content"]["application/json"].get("examples").is_none());
+    assert!(
+        quick_body["content"]["application/json"]
+            .get("examples")
+            .is_none()
+    );
 
     // 4. `POST /api/imports`: explicit multi-media request body + response & header named examples
     let import_op = &spec["paths"]["/api/imports"]["post"];
-    assert_eq!(import_op["requestBody"]["description"], "Multi-format import payload");
+    assert_eq!(
+        import_op["requestBody"]["description"],
+        "Multi-format import payload"
+    );
     assert_eq!(import_op["requestBody"]["required"], true);
     assert_eq!(
         import_op["requestBody"]["content"]["application/json"]["schema"],
@@ -5633,7 +5775,7 @@ async fn supports_example_objects_component_examples_and_request_body_metadata()
 
 #[tokio::test]
 async fn supports_openapi_3_1_extensions_root_fields_all_components_references_links_and_rich_headers()
-{
+ {
     use laravel::http::{Created, Json, Response};
     use laravel_rust_openapi_doc::{
         CallbackSpec, Contact, ExampleSpec, ExternalDocumentation, HeaderSpec,
@@ -5940,12 +6082,21 @@ async fn supports_openapi_3_1_extensions_root_fields_all_components_references_l
     assert_eq!(spec["externalDocs"]["url"], "https://docs.example.com");
     assert_eq!(spec["externalDocs"]["x-portal"], "public");
     assert_eq!(spec["x-api-family"], "commerce");
-    assert_eq!(spec["info"]["x-logo"]["url"], "https://example.com/logo.svg");
+    assert_eq!(
+        spec["info"]["x-logo"]["url"],
+        "https://example.com/logo.svg"
+    );
     assert_eq!(spec["info"]["contact"]["x-pager"], "tier-1");
     assert_eq!(spec["info"]["license"]["x-osi-approved"], true);
     assert_eq!(spec["servers"][0]["x-edge"], true);
-    assert_eq!(spec["servers"][0]["variables"]["region"]["x-default-pop"], "iad");
-    assert_eq!(spec["tags"][0]["externalDocs"]["url"], "https://docs.example.com/orders");
+    assert_eq!(
+        spec["servers"][0]["variables"]["region"]["x-default-pop"],
+        "iad"
+    );
+    assert_eq!(
+        spec["tags"][0]["externalDocs"]["url"],
+        "https://docs.example.com/orders"
+    );
     assert_eq!(spec["tags"][0]["x-displayName"], "Orders & Fulfillment");
 
     // All 10 OpenAPI 3.1.0 components collections + components extension
@@ -5964,8 +6115,7 @@ async fn supports_openapi_3_1_extensions_root_fields_all_components_references_l
         "pathItems",
     ] {
         assert!(
-            components[section].is_object()
-                && !components[section].as_object().unwrap().is_empty(),
+            components[section].is_object() && !components[section].as_object().unwrap().is_empty(),
             "expected non-empty components.{section}, got: {components}"
         );
     }
@@ -5984,14 +6134,8 @@ async fn supports_openapi_3_1_extensions_root_fields_all_components_references_l
             "description": "Alias to BearerAuth"
         })
     );
-    assert_eq!(
-        components["headers"]["RatePolicyHeader"]["style"],
-        "simple"
-    );
-    assert_eq!(
-        components["headers"]["RatePolicyHeader"]["explode"],
-        false
-    );
+    assert_eq!(components["headers"]["RatePolicyHeader"]["style"], "simple");
+    assert_eq!(components["headers"]["RatePolicyHeader"]["explode"], false);
 
     // PathItem path-level `$ref`, `summary`, `description`, `servers`, shared `parameters`, `extensions`
     let order_item_path = &spec["paths"]["/api/orders/{order}"];
@@ -6169,9 +6313,10 @@ async fn supports_openapi_3_1_extensions_root_fields_all_components_references_l
 }
 
 #[tokio::test]
-async fn supports_openapi_schema_xml_external_docs_discriminator_and_json_schema_2020_12_keywords() {
-    use std::collections::BTreeMap;
+async fn supports_openapi_schema_xml_external_docs_discriminator_and_json_schema_2020_12_keywords()
+{
     use laravel::http::Json;
+    use std::collections::BTreeMap;
 
     #[derive(serde::Serialize, serde::Deserialize, OpenApiSchema)]
     struct EmbeddedConfig {
@@ -6397,7 +6542,8 @@ async fn supports_openapi_schema_xml_external_docs_discriminator_and_json_schema
 }
 
 #[tokio::test]
-async fn enforces_openapi_3_1_compliance_for_license_keywords_nullable_enums_and_deprecated_enums() {
+async fn enforces_openapi_3_1_compliance_for_license_keywords_nullable_enums_and_deprecated_enums()
+{
     use laravel::http::{Download, File, Streamed};
     use laravel::storage::FileResponse;
     use laravel::validation::Sometimes;
@@ -6555,8 +6701,8 @@ async fn enforces_openapi_3_1_compliance_for_license_keywords_nullable_enums_and
         "/api/files/download",
         "/api/files/streamed",
     ] {
-        let binary_schema =
-            &spec["paths"][path]["get"]["responses"]["200"]["content"]["application/octet-stream"]["schema"];
+        let binary_schema = &spec["paths"][path]["get"]["responses"]["200"]["content"]["application/octet-stream"]
+            ["schema"];
         assert_eq!(
             *binary_schema,
             serde_json::json!({

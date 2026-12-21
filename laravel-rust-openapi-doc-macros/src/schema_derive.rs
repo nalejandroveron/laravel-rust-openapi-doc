@@ -2,7 +2,9 @@
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Data, DeriveInput, Fields, GenericParam, Generics, Ident, Type, WhereClause, parse_quote};
+use syn::{
+    Data, DeriveInput, Fields, GenericParam, Generics, Ident, Type, WhereClause, parse_quote,
+};
 
 use crate::attrs::{
     AdditionalPropertiesAttr, ContainerAttrs, DiscriminatorAttr, DiscriminatorMappingTarget,
@@ -110,12 +112,16 @@ fn expand_struct(
     fields: &Fields,
 ) -> syn::Result<TokenStream> {
     let auth_consts = {
-        let req_auth = container
-            .validate_authenticated
-            .then(|| quote!(const REQUIRES_AUTH: bool = true;));
-        let req_authz = container
-            .validate_authorize
-            .then(|| quote!(const REQUIRES_AUTHORIZATION: bool = true;));
+        let req_auth = container.validate_authenticated.then(|| {
+            quote!(
+                const REQUIRES_AUTH: bool = true;
+            )
+        });
+        let req_authz = container.validate_authorize.then(|| {
+            quote!(
+                const REQUIRES_AUTHORIZATION: bool = true;
+            )
+        });
         quote! {
             #req_auth
             #req_authz
@@ -531,9 +537,11 @@ fn expand_enum(
         let wire_names: Vec<String> = active_variants
             .iter()
             .map(|(v, va)| {
-                va.serde_rename
-                    .clone()
-                    .unwrap_or_else(|| container.serde_rename_all.apply_variant(&v.ident.to_string()))
+                va.serde_rename.clone().unwrap_or_else(|| {
+                    container
+                        .serde_rename_all
+                        .apply_variant(&v.ident.to_string())
+                })
             })
             .collect();
 
@@ -571,17 +579,20 @@ fn expand_enum(
 
     let mut variant_schemas = Vec::new();
     for (variant, va) in &active_variants {
-        let wire_name = va
-            .serde_rename
-            .clone()
-            .unwrap_or_else(|| container.serde_rename_all.apply_variant(&variant.ident.to_string()));
+        let wire_name = va.serde_rename.clone().unwrap_or_else(|| {
+            container
+                .serde_rename_all
+                .apply_variant(&variant.ident.to_string())
+        });
         let is_newtype = matches!(&variant.fields, Fields::Unnamed(u) if u.unnamed.len() == 1);
 
         let payload_expr = match &variant.fields {
             Fields::Unit => None,
             Fields::Unnamed(u) if u.unnamed.len() == 1 => {
                 let ty = &u.unnamed[0].ty;
-                Some(quote!(<#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry)))
+                Some(
+                    quote!(<#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry)),
+                )
             }
             Fields::Unnamed(u) => {
                 let tys: Vec<&Type> = u.unnamed.iter().map(|f| &f.ty).collect();
@@ -623,7 +634,7 @@ fn expand_enum(
                         }
                     });
                 }
-                    let deny_unknown = (container.serde_deny_unknown_fields || va.serde_deny_unknown_fields).then(|| {
+                let deny_unknown = (container.serde_deny_unknown_fields || va.serde_deny_unknown_fields).then(|| {
                         quote! {
                             __vobj.insert(
                                 ::std::string::String::from("additionalProperties"),
@@ -631,27 +642,30 @@ fn expand_enum(
                             );
                         }
                     });
-                    Some(quote! {
-                        {
-                            let mut __vprops = ::laravel_rust_openapi_doc::__private::serde_json::Map::new();
-                            let mut __vreq: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::new();
-                            #(#entries)*
-                            let mut __vobj = ::laravel_rust_openapi_doc::__private::serde_json::Map::new();
-                            __vobj.insert(::std::string::String::from("type"), ::laravel_rust_openapi_doc::__private::serde_json::json!("object"));
-                            __vobj.insert(::std::string::String::from("properties"), ::laravel_rust_openapi_doc::__private::serde_json::Value::Object(__vprops));
-                            if !__vreq.is_empty() {
-                                __vobj.insert(::std::string::String::from("required"), ::laravel_rust_openapi_doc::__private::serde_json::json!(__vreq));
-                            }
-                            #deny_unknown
-                            ::laravel_rust_openapi_doc::__private::serde_json::Value::Object(__vobj)
+                Some(quote! {
+                    {
+                        let mut __vprops = ::laravel_rust_openapi_doc::__private::serde_json::Map::new();
+                        let mut __vreq: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::new();
+                        #(#entries)*
+                        let mut __vobj = ::laravel_rust_openapi_doc::__private::serde_json::Map::new();
+                        __vobj.insert(::std::string::String::from("type"), ::laravel_rust_openapi_doc::__private::serde_json::json!("object"));
+                        __vobj.insert(::std::string::String::from("properties"), ::laravel_rust_openapi_doc::__private::serde_json::Value::Object(__vprops));
+                        if !__vreq.is_empty() {
+                            __vobj.insert(::std::string::String::from("required"), ::laravel_rust_openapi_doc::__private::serde_json::json!(__vreq));
                         }
-                    })
+                        #deny_unknown
+                        ::laravel_rust_openapi_doc::__private::serde_json::Value::Object(__vobj)
+                    }
+                })
             }
         };
 
         let variant_schema = if container.serde_untagged {
-            payload_expr.unwrap_or_else(|| quote!(::laravel_rust_openapi_doc::__private::serde_json::json!({ "type": "null" })))
-        } else if let (Some(tag), Some(content)) = (&container.serde_tag, &container.serde_content) {
+            payload_expr.unwrap_or_else(|| {
+                quote!(::laravel_rust_openapi_doc::__private::serde_json::json!({ "type": "null" }))
+            })
+        } else if let (Some(tag), Some(content)) = (&container.serde_tag, &container.serde_content)
+        {
             if let Some(payload) = payload_expr {
                 quote! {
                     {
@@ -875,7 +889,9 @@ fn build_field_encoding_stmt(wire_name: &str, fa: &FieldAttrs) -> Option<TokenSt
             let schema_expr = if let Some(ty) = &hdr.schema {
                 quote!(<#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry))
             } else {
-                quote!(::laravel_rust_openapi_doc::__private::serde_json::json!({ "type": "string" }))
+                quote!(
+                    ::laravel_rust_openapi_doc::__private::serde_json::json!({ "type": "string" })
+                )
             };
             let set_desc = hdr.description.as_ref().map(|d| quote!(.description(#d)));
             quote! {
@@ -903,13 +919,17 @@ fn build_field_encoding_stmt(wire_name: &str, fa: &FieldAttrs) -> Option<TokenSt
 fn build_constraints_expr(fa: &FieldAttrs, description: Option<&str>) -> TokenStream {
     let mut setters = Vec::new();
     if let Some(title) = &fa.title {
-        setters.push(quote!(__c.title = ::core::option::Option::Some(::std::string::String::from(#title));));
+        setters.push(
+            quote!(__c.title = ::core::option::Option::Some(::std::string::String::from(#title));),
+        );
     }
     if let Some(desc) = description {
         setters.push(quote!(__c.description = ::core::option::Option::Some(::std::string::String::from(#desc));));
     }
     if let Some(fmt) = &fa.format {
-        setters.push(quote!(__c.format = ::core::option::Option::Some(::std::string::String::from(#fmt));));
+        setters.push(
+            quote!(__c.format = ::core::option::Option::Some(::std::string::String::from(#fmt));),
+        );
     }
     if let Some(enc) = &fa.content_encoding {
         setters.push(quote!(__c.content_encoding = ::core::option::Option::Some(::std::string::String::from(#enc));));
@@ -921,7 +941,9 @@ fn build_constraints_expr(fa: &FieldAttrs, description: Option<&str>) -> TokenSt
         setters.push(quote!(__c.content_schema = ::core::option::Option::Some(<#cs_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry));));
     }
     if let Some(pat) = &fa.pattern {
-        setters.push(quote!(__c.pattern = ::core::option::Option::Some(::std::string::String::from(#pat));));
+        setters.push(
+            quote!(__c.pattern = ::core::option::Option::Some(::std::string::String::from(#pat));),
+        );
     }
     if let Some(np) = &fa.not_pattern {
         setters.push(quote!(__c.not_pattern = ::core::option::Option::Some(::std::string::String::from(#np));));
@@ -1059,19 +1081,26 @@ fn build_constraints_expr(fa: &FieldAttrs, description: Option<&str>) -> TokenSt
     }
     if !fa.property_names.is_empty() {
         let names = &fa.property_names;
-        setters.push(quote!(__c.property_names = ::std::vec![#(::std::string::String::from(#names)),*];));
+        setters.push(
+            quote!(__c.property_names = ::std::vec![#(::std::string::String::from(#names)),*];),
+        );
     }
     if !fa.required_keys.is_empty() {
         let keys = &fa.required_keys;
-        setters.push(quote!(__c.required_keys = ::std::vec![#(::std::string::String::from(#keys)),*];));
+        setters.push(
+            quote!(__c.required_keys = ::std::vec![#(::std::string::String::from(#keys)),*];),
+        );
     }
     if let Some(each) = &fa.each {
         let inner_expr = build_constraints_expr(each, None);
-        setters.push(quote!(__c.each = ::core::option::Option::Some(::std::boxed::Box::new(#inner_expr));));
+        setters.push(
+            quote!(__c.each = ::core::option::Option::Some(::std::boxed::Box::new(#inner_expr));),
+        );
     }
     if !fa.rule_notes.is_empty() {
         let notes = &fa.rule_notes;
-        setters.push(quote!(__c.rule_notes = ::std::vec![#(::std::string::String::from(#notes)),*];));
+        setters
+            .push(quote!(__c.rule_notes = ::std::vec![#(::std::string::String::from(#notes)),*];));
     }
 
     quote! {
@@ -1301,7 +1330,9 @@ mod tests {
                 Dog(DogPayload),
             }
         };
-        let tokens = expand(&input).expect("expand internally tagged newtype enum").to_string();
+        let tokens = expand(&input)
+            .expect("expand internally tagged newtype enum")
+            .to_string();
         assert!(tokens.contains("\"discriminator\""));
         assert!(tokens.contains("\"propertyName\""));
         assert!(tokens.contains("\"kind\""));
@@ -1318,7 +1349,9 @@ mod tests {
                 Created { id: u64 },
             }
         };
-        let tokens = expand(&input).expect("expand internally tagged enum").to_string();
+        let tokens = expand(&input)
+            .expect("expand internally tagged enum")
+            .to_string();
         assert!(tokens.contains("\"discriminator\""));
         assert!(tokens.contains("\"propertyName\""));
         assert!(tokens.contains("\"kind\""));
@@ -1334,7 +1367,9 @@ mod tests {
                 Text(TextPayload),
             }
         };
-        let tokens = expand(&input).expect("expand adjacently tagged enum").to_string();
+        let tokens = expand(&input)
+            .expect("expand adjacently tagged enum")
+            .to_string();
         assert!(tokens.contains("\"discriminator\""));
         assert!(tokens.contains("\"propertyName\""));
         assert!(tokens.contains("\"type\""));
@@ -1564,7 +1599,9 @@ mod tests {
                 Done,
             }
         };
-        let unit_tokens = expand(&unit_enum).expect("expand deprecated unit enum").to_string();
+        let unit_tokens = expand(&unit_enum)
+            .expect("expand deprecated unit enum")
+            .to_string();
         assert!(unit_tokens.contains("deprecated = true"));
 
         let tagged_enum: syn::DeriveInput = parse_quote! {

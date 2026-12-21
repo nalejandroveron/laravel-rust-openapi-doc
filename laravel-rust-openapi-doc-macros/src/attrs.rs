@@ -498,24 +498,22 @@ impl FieldAttrs {
                         out.pattern = Some(s.value());
                     } else if meta.path.is_ident("exclusive_minimum") {
                         let expr: Expr = meta.value()?.parse()?;
-                        out.exclusive_minimum = Some(
-                            expr_to_json_tokens(&expr).ok_or_else(|| {
+                        out.exclusive_minimum =
+                            Some(expr_to_json_tokens(&expr).ok_or_else(|| {
                                 syn::Error::new_spanned(
                                     expr,
                                     "`exclusive_minimum` expects a numeric literal",
                                 )
-                            })?,
-                        );
+                            })?);
                     } else if meta.path.is_ident("exclusive_maximum") {
                         let expr: Expr = meta.value()?.parse()?;
-                        out.exclusive_maximum = Some(
-                            expr_to_json_tokens(&expr).ok_or_else(|| {
+                        out.exclusive_maximum =
+                            Some(expr_to_json_tokens(&expr).ok_or_else(|| {
                                 syn::Error::new_spanned(
                                     expr,
                                     "`exclusive_maximum` expects a numeric literal",
                                 )
-                            })?,
-                        );
+                            })?);
                     } else if meta.path.is_ident("min_properties") {
                         let lit: syn::LitInt = meta.value()?.parse()?;
                         out.min_properties = Some(lit.base10_parse::<u64>()?);
@@ -542,10 +540,12 @@ impl FieldAttrs {
                     } else if meta.path.is_ident("default") {
                         let expr: Expr = meta.value()?.parse()?;
                         out.has_default_attr = true;
-                        out.default_literal = Some(
-                            expr_to_json_tokens(&expr)
-                                .unwrap_or_else(|| quote!(::laravel_rust_openapi_doc::__private::serde_json::json!(#expr))),
-                        );
+                        out.default_literal =
+                            Some(expr_to_json_tokens(&expr).unwrap_or_else(|| {
+                                quote!(
+                                    ::laravel_rust_openapi_doc::__private::serde_json::json!(#expr)
+                                )
+                            }));
                     } else if meta.path.is_ident("deprecated") {
                         out.openapi_deprecated = true;
                     } else if meta.path.is_ident("read_only") {
@@ -739,7 +739,9 @@ fn parse_validate_tokens(tokens: TokenStream, out: &mut FieldAttrs) {
             let chained_label = extract_chained_label(input).ok().flatten();
 
             if name == "each" {
-                let inner = out.each.get_or_insert_with(|| Box::new(FieldAttrs::default()));
+                let inner = out
+                    .each
+                    .get_or_insert_with(|| Box::new(FieldAttrs::default()));
                 if let Some(inner_tokens) = args_tokens {
                     parse_validate_tokens(inner_tokens, inner);
                     finalize_alpha_ascii(inner);
@@ -837,7 +839,8 @@ fn apply_validate_rule(name: &str, args_tokens: Option<TokenStream>, out: &mut F
             "password" => out.format = Some("password".to_owned()),
             "current_password" => {
                 out.format = Some("password".to_owned());
-                out.rule_notes.push("must match current password".to_owned());
+                out.rule_notes
+                    .push("must match current password".to_owned());
             }
             "filled" => out
                 .rule_notes
@@ -949,8 +952,7 @@ fn apply_validate_rule(name: &str, args_tokens: Option<TokenStream>, out: &mut F
                     out.rule_notes
                         .push(format!("{min} to {max} decimal places"));
                 } else {
-                    out.rule_notes
-                        .push(format!("exactly {min} decimal places"));
+                    out.rule_notes.push(format!("exactly {min} decimal places"));
                 }
             }
         }
@@ -1021,10 +1023,7 @@ fn apply_validate_rule(name: &str, args_tokens: Option<TokenStream>, out: &mut F
                     out.validate_mimes.push(mime.clone());
                 }
             }
-            if mimes.len() == 1
-                && mimes[0].contains('/')
-                && out.content_media_type.is_none()
-            {
+            if mimes.len() == 1 && mimes[0].contains('/') && out.content_media_type.is_none() {
                 out.content_media_type = Some(mimes[0].clone());
             }
             if !mimes.is_empty() {
@@ -1102,7 +1101,10 @@ fn format_field_ref(expr: &Expr) -> String {
     if let Some(s) = expr_as_str(expr) {
         return s;
     }
-    quote!(#expr).to_string().replace(" . ", ".").replace(" :: ", "::")
+    quote!(#expr)
+        .to_string()
+        .replace(" . ", ".")
+        .replace(" :: ", "::")
 }
 
 fn format_rule_value(expr: &Expr) -> String {
@@ -1136,8 +1138,10 @@ fn push_conditional_note(args: &[Expr], prefix: &str, out: &mut FieldAttrs) {
     };
     let field_name = format_field_ref(field);
     if let Some(val) = args.get(1) {
-        out.rule_notes
-            .push(format!("{prefix} `{field_name}` is {}", format_rule_value(val)));
+        out.rule_notes.push(format!(
+            "{prefix} `{field_name}` is {}",
+            format_rule_value(val)
+        ));
     } else {
         out.rule_notes.push(format!("{prefix} `{field_name}`"));
     }
@@ -1286,7 +1290,9 @@ fn expr_as_str(expr: &Expr) -> Option<String> {
     }
 }
 
-pub(crate) fn parse_json_value_expr(input: syn::parse::ParseStream<'_>) -> syn::Result<TokenStream> {
+pub(crate) fn parse_json_value_expr(
+    input: syn::parse::ParseStream<'_>,
+) -> syn::Result<TokenStream> {
     if input.peek(syn::token::Brace) {
         let fork = input.fork();
         let inner;
@@ -1296,7 +1302,9 @@ pub(crate) fn parse_json_value_expr(input: syn::parse::ParseStream<'_>) -> syn::
             let content;
             braced!(content in input);
             let ts: TokenStream = content.parse()?;
-            return Ok(quote!(::laravel_rust_openapi_doc::__private::serde_json::json!({ #ts })));
+            return Ok(quote!(
+                ::laravel_rust_openapi_doc::__private::serde_json::json!({ #ts })
+            ));
         }
     } else if input.peek(syn::token::Bracket) {
         let fork = input.fork();
@@ -1310,7 +1318,9 @@ pub(crate) fn parse_json_value_expr(input: syn::parse::ParseStream<'_>) -> syn::
             let content;
             bracketed!(content in input);
             let ts: TokenStream = content.parse()?;
-            return Ok(quote!(::laravel_rust_openapi_doc::__private::serde_json::json!([ #ts ])));
+            return Ok(quote!(
+                ::laravel_rust_openapi_doc::__private::serde_json::json!([ #ts ])
+            ));
         }
     }
     let expr: Expr = input.parse()?;
@@ -1321,21 +1331,27 @@ pub(crate) fn parse_json_value_expr(input: syn::parse::ParseStream<'_>) -> syn::
 pub(crate) fn expr_to_json_tokens(expr: &Expr) -> Option<TokenStream> {
     match expr {
         Expr::Lit(ExprLit { lit, .. }) => match lit {
-            Lit::Str(s) => Some(quote!(::laravel_rust_openapi_doc::__private::serde_json::json!(#s))),
+            Lit::Str(s) => Some(quote!(
+                ::laravel_rust_openapi_doc::__private::serde_json::json!(#s)
+            )),
             Lit::Int(i) => {
                 if let Ok(v) = i.base10_parse::<i64>() {
-                    Some(quote!(::laravel_rust_openapi_doc::__private::serde_json::json!(#v)))
+                    Some(quote!(
+                        ::laravel_rust_openapi_doc::__private::serde_json::json!(#v)
+                    ))
                 } else {
-                    i.base10_parse::<u64>()
-                        .ok()
-                        .map(|v| quote!(::laravel_rust_openapi_doc::__private::serde_json::json!(#v)))
+                    i.base10_parse::<u64>().ok().map(|v| {
+                        quote!(::laravel_rust_openapi_doc::__private::serde_json::json!(#v))
+                    })
                 }
             }
             Lit::Float(f) => f
                 .base10_parse::<f64>()
                 .ok()
                 .map(|v| quote!(::laravel_rust_openapi_doc::__private::serde_json::json!(#v))),
-            Lit::Bool(b) => Some(quote!(::laravel_rust_openapi_doc::__private::serde_json::json!(#b))),
+            Lit::Bool(b) => Some(quote!(
+                ::laravel_rust_openapi_doc::__private::serde_json::json!(#b)
+            )),
             _ => None,
         },
         Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => {
@@ -1359,10 +1375,7 @@ pub(crate) fn expr_to_json_tokens(expr: &Expr) -> Option<TokenStream> {
     }
 }
 
-fn parse_encoding_attr(
-    meta: &ParseNestedMeta<'_>,
-    enc: &mut FieldEncodingAttr,
-) -> syn::Result<()> {
+fn parse_encoding_attr(meta: &ParseNestedMeta<'_>, enc: &mut FieldEncodingAttr) -> syn::Result<()> {
     meta.parse_nested_meta(|nested| {
         if nested.path.is_ident("content_type") {
             let s: syn::LitStr = nested.value()?.parse()?;
@@ -1430,7 +1443,9 @@ fn parse_encoding_attr(
 
 fn skip_meta_value(meta: &ParseNestedMeta<'_>) {
     if meta.input.peek(Token![=]) {
-        let _ = meta.value().and_then(syn::parse::ParseBuffer::parse::<Expr>);
+        let _ = meta
+            .value()
+            .and_then(syn::parse::ParseBuffer::parse::<Expr>);
     } else if meta.input.peek(syn::token::Paren) {
         let _ = meta.parse_nested_meta(|_| Ok(()));
     }
@@ -1818,8 +1833,8 @@ fn parse_dependent_schema_meta(meta: &ParseNestedMeta<'_>) -> syn::Result<Depend
         }
     }
 
-    let field = field
-        .ok_or_else(|| content.error("`dependent_schema(...)` requires `field = \"...\"`"))?;
+    let field =
+        field.ok_or_else(|| content.error("`dependent_schema(...)` requires `field = \"...\"`"))?;
     let schema =
         schema.ok_or_else(|| content.error("`dependent_schema(...)` requires `schema = Type`"))?;
     Ok(DependentSchemaAttr { field, schema })

@@ -88,16 +88,14 @@ pub use routing::{
     OpenApiRouterExt,
 };
 pub use schema::{FieldConstraints, OpenApiSchema, SchemaRegistry};
-pub use security::{
-    AuthGuardChain, MiddlewareSecurityRule, SecurityRequirement, SecurityScheme,
-};
+pub use security::{AuthGuardChain, MiddlewareSecurityRule, SecurityRequirement, SecurityScheme};
 pub use spec::{
     ApiKeyLocation, CallbackSpec, Components, Contact, DiscriminatorSpec, EncodingSpec,
     EncodingStyle, ExampleSpec, ExternalDocumentation, HeaderSpec, Info,
-    JSON_SCHEMA_DIALECT_2020_12, License, LicenseSource, LinkSpec, MediaTypeSpec, OAuthFlow, OAuthFlows,
-    OPENAPI_JSON_SCHEMA_DIALECT, OPENAPI_VERSION, OpenApiSpec, OperationSpec, ParameterLocation,
-    ParameterSpec, ParameterStyle, PathItem, RefOr, Reference, RequestBodySpec, ResponseSpec,
-    SecuritySchemeSpec, Server, ServerVariable, Tag, XmlSpec,
+    JSON_SCHEMA_DIALECT_2020_12, License, LicenseSource, LinkSpec, MediaTypeSpec, OAuthFlow,
+    OAuthFlows, OPENAPI_JSON_SCHEMA_DIALECT, OPENAPI_VERSION, OpenApiSpec, OperationSpec,
+    ParameterLocation, ParameterSpec, ParameterStyle, PathItem, RefOr, Reference, RequestBodySpec,
+    ResponseSpec, SecuritySchemeSpec, Server, ServerVariable, Tag, XmlSpec,
 };
 
 /// Convenient imports for route files, handlers, and DTOs.

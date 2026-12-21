@@ -934,7 +934,8 @@ impl PathItem {
         I: IntoIterator<Item = P>,
         P: Into<RefOr<ParameterSpec>>,
     {
-        self.parameters.extend(parameters.into_iter().map(Into::into));
+        self.parameters
+            .extend(parameters.into_iter().map(Into::into));
         self
     }
 
@@ -1126,10 +1127,7 @@ impl CallbackSpec {
 
     /// Add or replace a `POST` operation for a runtime URL expression.
     pub fn with_post(mut self, expression: impl Into<String>, op: OperationSpec) -> Self {
-        self.expressions
-            .entry(expression.into())
-            .or_default()
-            .post = Some(op);
+        self.expressions.entry(expression.into()).or_default().post = Some(op);
         self
     }
 
@@ -3486,9 +3484,8 @@ mod tests {
                 .variable("account", ServerVariable::new("demo")),
         );
         let mut op = OperationSpec::default();
-        op.servers.push(
-            Server::new("https://uploads.example.com").description("Dedicated upload host"),
-        );
+        op.servers
+            .push(Server::new("https://uploads.example.com").description("Dedicated upload host"));
         item.set_method("post", op);
 
         assert_eq!(
@@ -3766,8 +3763,7 @@ mod tests {
                 .content_type("image/png, image/jpeg")
                 .header(
                     "X-File-Checksum",
-                    HeaderSpec::new(json!({ "type": "string" }))
-                        .description("SHA-256 hex digest"),
+                    HeaderSpec::new(json!({ "type": "string" })).description("SHA-256 hex digest"),
                 )
                 .headers([(
                     "X-Part-Index",
@@ -3843,7 +3839,11 @@ mod tests {
                     .explode(true),
             );
         let mixed_val = serde_json::to_value(&mixed_body).unwrap();
-        assert!(mixed_val["content"]["application/json"].get("encoding").is_none());
+        assert!(
+            mixed_val["content"]["application/json"]
+                .get("encoding")
+                .is_none()
+        );
         assert_eq!(
             mixed_val["content"]["application/x-www-form-urlencoded"]["encoding"]["filter"],
             json!({
@@ -3872,10 +3872,19 @@ mod tests {
     #[test]
     fn serializes_parameter_serialization_content_examples_and_responses() {
         // All 7 OpenAPI 3.1.0 ParameterStyle variants serialize in camelCase
-        assert_eq!(serde_json::to_value(ParameterStyle::Matrix).unwrap(), "matrix");
-        assert_eq!(serde_json::to_value(ParameterStyle::Label).unwrap(), "label");
+        assert_eq!(
+            serde_json::to_value(ParameterStyle::Matrix).unwrap(),
+            "matrix"
+        );
+        assert_eq!(
+            serde_json::to_value(ParameterStyle::Label).unwrap(),
+            "label"
+        );
         assert_eq!(serde_json::to_value(ParameterStyle::Form).unwrap(), "form");
-        assert_eq!(serde_json::to_value(ParameterStyle::Simple).unwrap(), "simple");
+        assert_eq!(
+            serde_json::to_value(ParameterStyle::Simple).unwrap(),
+            "simple"
+        );
         assert_eq!(
             serde_json::to_value(ParameterStyle::SpaceDelimited).unwrap(),
             "spaceDelimited"
@@ -4113,9 +4122,10 @@ mod tests {
         );
 
         // RequestBodySpec description + singular example -> named examples mutual exclusivity
-        let req_body = RequestBodySpec::json(json!({ "$ref": "#/components/schemas/CreateProject" }))
-            .description("Project creation payload")
-            .example(json!({ "name": "Singular" }));
+        let req_body =
+            RequestBodySpec::json(json!({ "$ref": "#/components/schemas/CreateProject" }))
+                .description("Project creation payload")
+                .example(json!({ "name": "Singular" }));
         assert_eq!(
             serde_json::to_value(&req_body).unwrap(),
             json!({
@@ -4134,7 +4144,11 @@ mod tests {
             .named_example("acme", inline_ex.clone())
             .examples([("shared", ExampleSpec::component("AcmeProject"))]);
         let req_named_val = serde_json::to_value(&req_named).unwrap();
-        assert!(req_named_val["content"]["application/json"].get("example").is_none());
+        assert!(
+            req_named_val["content"]["application/json"]
+                .get("example")
+                .is_none()
+        );
         assert_eq!(
             req_named_val["content"]["application/json"]["examples"]["acme"]["value"],
             json!({ "name": "Acme" })
@@ -4150,9 +4164,16 @@ mod tests {
 
         let resp_named = ResponseSpec::json("Created", json!({ "type": "object" }))
             .example(json!({ "id": 1 }))
-            .named_example("default", ExampleSpec::new(json!({ "id": 42 })).summary("Created ID"));
+            .named_example(
+                "default",
+                ExampleSpec::new(json!({ "id": 42 })).summary("Created ID"),
+            );
         let resp_val = serde_json::to_value(&resp_named).unwrap();
-        assert!(resp_val["content"]["application/json"].get("example").is_none());
+        assert!(
+            resp_val["content"]["application/json"]
+                .get("example")
+                .is_none()
+        );
         assert_eq!(
             resp_val["content"]["application/json"]["examples"]["default"],
             json!({ "summary": "Created ID", "value": { "id": 42 } })
@@ -4162,8 +4183,14 @@ mod tests {
         let hdr = HeaderSpec::new(json!({ "type": "string" }))
             .description("Entity tag")
             .example(json!("\"v1\""))
-            .named_example("strong", ExampleSpec::new(json!("\"abc\"")).summary("Strong ETag"))
-            .examples([("weak", ExampleSpec::new(json!("W/\"abc\"")).summary("Weak ETag"))]);
+            .named_example(
+                "strong",
+                ExampleSpec::new(json!("\"abc\"")).summary("Strong ETag"),
+            )
+            .examples([(
+                "weak",
+                ExampleSpec::new(json!("W/\"abc\"")).summary("Weak ETag"),
+            )]);
         assert_eq!(
             serde_json::to_value(&hdr).unwrap(),
             json!({
@@ -4242,7 +4269,9 @@ mod tests {
         .extension("x-cb-retry", json!(3));
         let op = OperationSpec::new()
             .operation_id("orders.store")
-            .external_docs(ExternalDocumentation::new("https://docs.example.com/create-order"))
+            .external_docs(ExternalDocumentation::new(
+                "https://docs.example.com/create-order",
+            ))
             .parameter(param)
             .request_body(req_body)
             .response("201", resp)
@@ -4316,7 +4345,10 @@ mod tests {
         );
         assert_eq!(post["x-codeSamples"], json!([{ "lang": "Rust" }]));
         assert_eq!(post["parameters"][0]["x-param-group"], "search");
-        assert_eq!(post["parameters"][0]["examples"]["ex"]["x-example-tag"], "basic");
+        assert_eq!(
+            post["parameters"][0]["examples"]["ex"]["x-example-tag"],
+            "basic"
+        );
         assert_eq!(post["requestBody"]["x-max-mb"], 25);
         assert_eq!(
             post["requestBody"]["content"]["multipart/form-data"]["x-media"],
@@ -4355,17 +4387,61 @@ mod tests {
     fn serializes_all_ten_components_references_links_headers_xml_and_discriminator() {
         // Every one of the 10 Components collections makes `is_empty()` false individually
         assert!(Components::new().is_empty());
-        assert!(!Components::new().schema("S", json!({"type": "string"})).is_empty());
-        assert!(!Components::new().response("R", ResponseSpec::empty("OK")).is_empty());
-        assert!(!Components::new().parameter("P", ParameterSpec::query("q", json!({}))).is_empty());
-        assert!(!Components::new().example("E", ExampleSpec::new(json!(1))).is_empty());
-        assert!(!Components::new().request_body("B", RequestBodySpec::json(json!({}))).is_empty());
-        assert!(!Components::new().header("H", HeaderSpec::new(json!({}))).is_empty());
-        assert!(!Components::new().security_scheme("Sec", Reference::security_scheme("Other")).is_empty());
-        assert!(!Components::new().link("L", LinkSpec::operation_id("op")).is_empty());
-        assert!(!Components::new().callback("C", Reference::callback("Other")).is_empty());
-        assert!(!Components::new().path_item("PI", PathItem::component("Other")).is_empty());
-        assert!(!Components::new().extension("x-flag", json!(true)).is_empty());
+        assert!(
+            !Components::new()
+                .schema("S", json!({"type": "string"}))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .response("R", ResponseSpec::empty("OK"))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .parameter("P", ParameterSpec::query("q", json!({})))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .example("E", ExampleSpec::new(json!(1)))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .request_body("B", RequestBodySpec::json(json!({})))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .header("H", HeaderSpec::new(json!({})))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .security_scheme("Sec", Reference::security_scheme("Other"))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .link("L", LinkSpec::operation_id("op"))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .callback("C", Reference::callback("Other"))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .path_item("PI", PathItem::component("Other"))
+                .is_empty()
+        );
+        assert!(
+            !Components::new()
+                .extension("x-flag", json!(true))
+                .is_empty()
+        );
 
         // Reference object with OpenAPI 3.1.0 sibling `summary` and `description`
         let ref_resp = Reference::response("NotFound")
@@ -4410,7 +4486,10 @@ mod tests {
             .deprecated(true)
             .style(ParameterStyle::Simple)
             .explode(true)
-            .named_example("shared", Reference::example("SharedHeader").summary("Shared"));
+            .named_example(
+                "shared",
+                Reference::example("SharedHeader").summary("Shared"),
+            );
         assert_eq!(
             serde_json::to_value(&styled_hdr).unwrap(),
             json!({
@@ -4491,9 +4570,15 @@ mod tests {
         let components = Components::new()
             .schema("User", json!({ "type": "object" }))
             .response("NotFound", ResponseSpec::empty("Not Found"))
-            .parameter("Page", ParameterSpec::query("page", json!({ "type": "integer" })))
+            .parameter(
+                "Page",
+                ParameterSpec::query("page", json!({ "type": "integer" })),
+            )
             .example("SampleUser", ExampleSpec::new(json!({ "id": 1 })))
-            .request_body("CreateUser", RequestBodySpec::json(json!({ "type": "object" })))
+            .request_body(
+                "CreateUser",
+                RequestBodySpec::json(json!({ "type": "object" })),
+            )
             .header("RateLimit", HeaderSpec::new(json!({ "type": "integer" })))
             .security_scheme(
                 "Bearer",
@@ -4544,8 +4629,8 @@ mod tests {
             json!({ "name": "Proprietary" })
         );
 
-        let by_id = License::with_identifier("Apache 2.0", "Apache-2.0")
-            .extension("x-osi", json!(true));
+        let by_id =
+            License::with_identifier("Apache 2.0", "Apache-2.0").extension("x-osi", json!(true));
         assert_eq!(by_id.spdx_identifier(), Some("Apache-2.0"));
         assert_eq!(by_id.license_url(), None);
         assert_eq!(
@@ -4576,8 +4661,8 @@ mod tests {
         );
 
         // Chaining `.identifier(...)` after `.url(...)` clears `url`
-        let switched_to_id = License::with_url("MIT", "https://opensource.org/licenses/MIT")
-            .identifier("MIT");
+        let switched_to_id =
+            License::with_url("MIT", "https://opensource.org/licenses/MIT").identifier("MIT");
         assert_eq!(switched_to_id.spdx_identifier(), Some("MIT"));
         assert_eq!(switched_to_id.license_url(), None);
         let id_json = serde_json::to_value(&switched_to_id).unwrap();

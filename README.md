@@ -8,14 +8,14 @@ Add `laravel-rust-openapi-doc` to your `Cargo.toml` (requires Rust 1.99+ and `la
 
 ```toml
 [dependencies]
-laravel-rust-openapi-doc = "0.1"
+laravel-rust-openapi-doc = "0.1.0"
 ```
 
 If your application uses `laravel::inertia::Inertia` or `Page`, enable the optional `inertia` feature:
 
 ```toml
 [dependencies]
-laravel-rust-openapi-doc = { version = "0.1", features = ["inertia"] }
+laravel-rust-openapi-doc = { version = "0.1.0", features = ["inertia"] }
 ```
 
 Database and model relation schemas (`MorphType`, `MorphKey`, `CursorPaginator`, `Joined`, `HasOne`, `HasMany`, `BelongsTo`, `BelongsToMany`, etc.) activate automatically whenever your application enables a `laravel-rust` database feature — no extra feature flag is required.

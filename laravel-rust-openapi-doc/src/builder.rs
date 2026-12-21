@@ -29,13 +29,13 @@ pub fn build_openapi_spec(
     let mut paths: IndexMap<String, PathItem> = IndexMap::new();
     let mut used_operation_ids: HashSet<String> = HashSet::new();
 
-    let table_entries: Vec<&RouteInfo> =
-        route_table.map_or_default(|table| table.iter().collect());
+    let table_entries: Vec<&RouteInfo> = route_table.map_or_default(|table| table.iter().collect());
     let mut matched_table_indices: HashSet<usize> = HashSet::new();
 
     collector.with_routes(|records| {
         for record in records {
-            let matched_route = match_route_info(record, &table_entries, &mut matched_table_indices);
+            let matched_route =
+                match_route_info(record, &table_entries, &mut matched_table_indices);
 
             let raw_uri = if let Some(info) = matched_route {
                 info.uri.clone()
@@ -126,8 +126,7 @@ pub fn build_openapi_spec(
                                             body_spec.apply_example(val.clone());
                                         }
                                         ExampleMutation::Named(name, ex) => {
-                                            body_spec
-                                                .apply_named_example(name.clone(), ex.clone());
+                                            body_spec.apply_named_example(name.clone(), ex.clone());
                                         }
                                     }
                                 }
@@ -407,7 +406,9 @@ pub fn build_openapi_spec(
         let mut extra_registry = SchemaRegistry::new();
         let value = factory.build(&mut extra_registry);
         for (nested_name, nested_schema) in extra_registry.into_schemas() {
-            component_schemas.entry(nested_name).or_insert(nested_schema);
+            component_schemas
+                .entry(nested_name)
+                .or_insert(nested_schema);
         }
         component_schemas.insert(name.clone(), value);
     }
@@ -615,11 +616,9 @@ fn methods_overlap(route_methods: &[String], record_methods: &[String]) -> bool 
     if route_methods.iter().any(|m| m.eq_ignore_ascii_case("ANY")) {
         return true;
     }
-    record_methods.iter().any(|rm| {
-        route_methods
-            .iter()
-            .any(|tm| tm.eq_ignore_ascii_case(rm))
-    })
+    record_methods
+        .iter()
+        .any(|rm| route_methods.iter().any(|tm| tm.eq_ignore_ascii_case(rm)))
 }
 
 fn collect_effective_middleware(
@@ -794,9 +793,7 @@ fn resolve_security(
                     .collect(),
             );
         }
-    } else if has_optional_auth
-        && let Some(default_sec) = &config.default_auth_security
-    {
+    } else if has_optional_auth && let Some(default_sec) = &config.default_auth_security {
         let mut reqs: Vec<IndexMap<String, Vec<String>>> = default_sec
             .iter()
             .cloned()
@@ -992,9 +989,8 @@ fn apply_builtin_middleware_inference(
                 .entry("X-RateLimit-Remaining".to_owned())
                 .or_insert_with(|| {
                     RefOr::Item(
-                        HeaderSpec::new(json!({ "type": "integer" })).description(
-                            "Number of requests remaining in the current window.",
-                        ),
+                        HeaderSpec::new(json!({ "type": "integer" }))
+                            .description("Number of requests remaining in the current window."),
                     )
                 });
         }
@@ -1018,7 +1014,10 @@ fn apply_error_response_format(
             if !has_empty_error_response(responses) {
                 return;
             }
-            ("application/problem+json", registry.problem_details_schema())
+            (
+                "application/problem+json",
+                registry.problem_details_schema(),
+            )
         }
         ErrorResponseFormat::Custom { media_type, schema } => {
             if !has_empty_error_response(responses) {
@@ -1235,8 +1234,8 @@ fn server_variable_from_schema(
         .and_then(Value::as_array)
         .map_or_default(|arr| arr.iter().filter_map(json_scalar_to_string).collect());
 
-    let schema_default = lookup_schema_field(unwrapped, target, "default")
-        .and_then(json_scalar_to_string);
+    let schema_default =
+        lookup_schema_field(unwrapped, target, "default").and_then(json_scalar_to_string);
 
     let default = if enum_values.is_empty() {
         schema_default.unwrap_or_else(|| name.to_owned())
@@ -1480,9 +1479,10 @@ fn apply_path_parameters(
                         .unwrap_or_else(|| json!({ "type": "string" })),
                     None => binding.default_schema.clone(),
                 };
-                draft
-                    .parameters
-                    .push(ParameterSpec::path(param.name.clone(), strip_null_type(schema)));
+                draft.parameters.push(ParameterSpec::path(
+                    param.name.clone(),
+                    strip_null_type(schema),
+                ));
             }
         }
     }

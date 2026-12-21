@@ -105,8 +105,7 @@ type ResponseLinkBuilder =
     Box<dyn Fn(&mut SchemaRegistry) -> (String, String, RefOr<LinkSpec>) + Send + Sync>;
 type CallbackBuilder =
     Box<dyn Fn(&mut SchemaRegistry) -> (String, RefOr<CallbackSpec>) + Send + Sync>;
-type RequestBodyBuilder =
-    Box<dyn Fn(&mut SchemaRegistry) -> RefOr<RequestBodySpec> + Send + Sync>;
+type RequestBodyBuilder = Box<dyn Fn(&mut SchemaRegistry) -> RefOr<RequestBodySpec> + Send + Sync>;
 
 /// Ordered example mutation preserving OpenAPI 3.1.0 `example` vs `examples` mutual exclusivity.
 #[derive(Debug, Clone)]
@@ -259,7 +258,10 @@ impl OpenApiCollector {
 
     /// Number of recorded routes.
     pub fn len(&self) -> usize {
-        self.routes.lock().expect("openapi collector poisoned").len()
+        self.routes
+            .lock()
+            .expect("openapi collector poisoned")
+            .len()
     }
 
     /// Whether no routes have been recorded yet.
@@ -413,7 +415,9 @@ impl<'a> OpenApiGroup<'a> {
         self.meta.prefix = join_uri(&self.meta.prefix, prefix);
         let target = match self.target {
             GroupTarget::Router(router) => GroupTarget::RouteGroup(Box::new(router.prefix(prefix))),
-            GroupTarget::RouteGroup(group) => GroupTarget::RouteGroup(Box::new(group.prefix(prefix))),
+            GroupTarget::RouteGroup(group) => {
+                GroupTarget::RouteGroup(Box::new(group.prefix(prefix)))
+            }
         };
         Self {
             target,
@@ -431,7 +435,9 @@ impl<'a> OpenApiGroup<'a> {
         }
         let target = match self.target {
             GroupTarget::Router(router) => GroupTarget::RouteGroup(Box::new(router.domain(domain))),
-            GroupTarget::RouteGroup(group) => GroupTarget::RouteGroup(Box::new(group.domain(domain))),
+            GroupTarget::RouteGroup(group) => {
+                GroupTarget::RouteGroup(Box::new(group.domain(domain)))
+            }
         };
         Self {
             target,
@@ -1369,9 +1375,8 @@ impl OpenApiRoute<'_> {
         let name = name.into();
         let description = description.into();
         self.parameter_with(move |registry| {
-            let mut param =
-                ParameterSpec::new(name.clone(), location, T::schema_ref(registry))
-                    .required(required);
+            let mut param = ParameterSpec::new(name.clone(), location, T::schema_ref(registry))
+                .required(required);
             if !description.is_empty() {
                 param = param.description(description.clone());
             }
@@ -1467,11 +1472,7 @@ impl OpenApiRoute<'_> {
 
     /// Add or override a property [`EncodingSpec`] on this operation's `multipart/*` or
     /// `application/x-www-form-urlencoded` request body.
-    pub fn encoding(
-        &mut self,
-        property: impl Into<String>,
-        encoding: EncodingSpec,
-    ) -> &mut Self {
+    pub fn encoding(&mut self, property: impl Into<String>, encoding: EncodingSpec) -> &mut Self {
         let property = property.into();
         self.collector.mutate_overrides(self.record_index, |o| {
             o.encodings.push((property, encoding));
@@ -1623,11 +1624,7 @@ impl OpenApiRoute<'_> {
 
     /// Attach a singular `example` payload onto `status`'s primary media type without replacing its
     /// schema, description, or headers (clears any named `examples` on that media type).
-    pub fn response_example(
-        &mut self,
-        status: impl Into<String>,
-        example: Value,
-    ) -> &mut Self {
+    pub fn response_example(&mut self, status: impl Into<String>, example: Value) -> &mut Self {
         let status = status.into();
         self.collector.mutate_overrides(self.record_index, |o| {
             o.response_examples

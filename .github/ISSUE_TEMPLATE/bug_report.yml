@@ -1,0 +1,25 @@
+name: Bug Report
+description: Report a bug in laravel-rust-openapi-doc
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior or OpenAPI schema output clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Reproduction
+      description: Share the route, `#[openapi]` attribute, `#[derive(OpenApiSchema)]` type, or test case that reproduces the issue.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Crate & Rust Versions
+      placeholder: "laravel-rust-openapi-doc 0.1.0, laravel-rust 0.4.x, rustc 1.99+"
+    validations:
+      required: true

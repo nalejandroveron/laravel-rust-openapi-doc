@@ -45,7 +45,10 @@ use syn::{DeriveInput, ItemFn, parse_macro_input};
 ///   structs, enums (including `#[openapi(deprecated)]`), and fields (`example`/`examples` emit
 ///   JSON Schema 2020-12 `examples`, `base64` emits `contentEncoding: "base64"`, and nullable
 ///   `one_of(...)` fields include `null` in `enum`).
-#[proc_macro_derive(OpenApiSchema, attributes(openapi, serde, validate, default, transform))]
+#[proc_macro_derive(
+    OpenApiSchema,
+    attributes(openapi, serde, validate, default, transform)
+)]
 pub fn derive_openapi_schema(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     match schema_derive::expand(&input) {

@@ -561,7 +561,10 @@ impl FieldConstraints {
 
         let description = match (self.description, self.rule_notes.is_empty()) {
             (Some(desc), true) => Some(desc),
-            (Some(desc), false) => Some(format!("{desc}\n\nValidation: {}", self.rule_notes.join(", "))),
+            (Some(desc), false) => Some(format!(
+                "{desc}\n\nValidation: {}",
+                self.rule_notes.join(", ")
+            )),
             (None, false) => Some(format!("Validation: {}", self.rule_notes.join(", "))),
             (None, true) => None,
         };
@@ -801,18 +804,16 @@ mod tests {
                     .description("Schema specification"),
             ),
             discriminator: Some(
-                DiscriminatorSpec::new("type")
-                    .mapping("alpha", "#/components/schemas/Alpha"),
+                DiscriminatorSpec::new("type").mapping("alpha", "#/components/schemas/Alpha"),
             ),
             ..FieldConstraints::default()
         };
         constraints
             .pattern_properties
             .insert("^x_".to_owned(), json!({ "type": "string" }));
-        constraints.dependent_required.insert(
-            "credit_card".to_owned(),
-            vec!["billing_address".to_owned()],
-        );
+        constraints
+            .dependent_required
+            .insert("credit_card".to_owned(), vec!["billing_address".to_owned()]);
         constraints.dependent_schemas.insert(
             "credit_card".to_owned(),
             json!({ "$ref": "#/components/schemas/BillingInfo" }),
