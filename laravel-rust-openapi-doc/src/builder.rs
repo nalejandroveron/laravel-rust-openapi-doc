@@ -156,6 +156,39 @@ pub fn build_openapi_spec(
                         .map(|(status, resp)| (status, RefOr::Item(resp)))
                         .collect();
 
+                    // Merge `OpenApiErrors` variants from concrete `Result<T, E>` return types,
+                    // enclosing groups (`.errors::<E>()`), handler `#[openapi(errors(...))]`, and
+                    // route `.errors::<E>()`, deduplicated by `(status, error_type, detail)`.
+                    let mut error_variants = draft.error_variants;
+                    for builder in &record.overrides.group_errors {
+                        error_variants.extend(builder());
+                    }
+                    if let Some(ann) = annotation {
+                        error_variants.extend((ann.errors)());
+                    }
+                    for builder in &record.overrides.route_errors {
+                        error_variants.extend(builder());
+                    }
+                    for (status, mut err_resp) in
+                        crate::errors::build_error_responses(error_variants, &mut schemas)
+                    {
+                        if let Some(RefOr::Item(existing)) = responses.get(&status) {
+                            for (hdr_name, hdr) in &existing.headers {
+                                err_resp
+                                    .headers
+                                    .entry(hdr_name.clone())
+                                    .or_insert_with(|| hdr.clone());
+                            }
+                            for (link_name, link) in &existing.links {
+                                err_resp
+                                    .links
+                                    .entry(link_name.clone())
+                                    .or_insert_with(|| link.clone());
+                            }
+                        }
+                        responses.insert(status, RefOr::Item(err_resp));
+                    }
+
                     // Merge responses from `#[openapi(response(...))]` on handler.
                     if let Some(ann) = annotation {
                         for (status, resp) in (ann.responses)(&mut schemas) {

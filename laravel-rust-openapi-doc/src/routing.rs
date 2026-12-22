@@ -23,6 +23,7 @@ use laravel::http::{IntoMiddleware, Method};
 use laravel::routing::{Handler, Route, RouteGroup, Router};
 use serde_json::Value;
 
+use crate::errors::{OpenApiErrorVariant, OpenApiErrors, ProblemJsonMiddleware};
 use crate::handler::{OpenApiHandler, OperationDraft};
 use crate::schema::{OpenApiSchema, SchemaRegistry};
 use crate::security::{
@@ -156,6 +157,10 @@ pub struct RouteOverrides {
     /// Extra or overridden responses added via `.response(...)` / `.response_with(...)` /
     /// `.json_response(...)` / `.media_response(...)`.
     pub responses: Vec<ResponseBuilder>,
+    /// Group-level error types added via `.errors::<E>()`.
+    pub group_errors: Vec<fn() -> Vec<OpenApiErrorVariant>>,
+    /// Route-level error types added via `.errors::<E>()`.
+    pub route_errors: Vec<fn() -> Vec<OpenApiErrorVariant>>,
     /// Extra or overridden response headers added via `.response_header(...)` /
     /// `.response_header_with(...)`.
     pub response_headers: Vec<ResponseHeaderBuilder>,
@@ -309,6 +314,7 @@ pub(crate) struct GroupMeta {
     pub(crate) servers: Vec<Server>,
     pub(crate) servers_inherited: bool,
     pub(crate) parameters: Vec<SharedParameterBuilder>,
+    pub(crate) errors: Vec<fn() -> Vec<OpenApiErrorVariant>>,
     pub(crate) extensions: Vec<(String, Value)>,
 }
 
@@ -333,7 +339,7 @@ pub trait OpenApiRouterExt {
 impl OpenApiRouterExt for Router {
     fn openapi(&mut self) -> OpenApiGroup<'_> {
         OpenApiGroup {
-            target: GroupTarget::Router(self),
+            target: GroupTarget::RouteGroup(Box::new(self.middleware(ProblemJsonMiddleware))),
             meta: GroupMeta::default(),
             collector: active_collector(),
         }
@@ -377,7 +383,7 @@ pub trait OpenApiRouteGroupExt<'a> {
 impl<'a> OpenApiRouteGroupExt<'a> for RouteGroup<'a> {
     fn openapi(self) -> OpenApiGroup<'a> {
         OpenApiGroup {
-            target: GroupTarget::RouteGroup(Box::new(self)),
+            target: GroupTarget::RouteGroup(Box::new(self.middleware(ProblemJsonMiddleware))),
             meta: GroupMeta::default(),
             collector: active_collector(),
         }
@@ -638,6 +644,12 @@ impl<'a> OpenApiGroup<'a> {
         self
     }
 
+    /// Document all error variants declared by `E: OpenApiErrors` on every operation in this group.
+    pub fn errors<E: OpenApiErrors>(mut self) -> Self {
+        self.meta.errors.push(E::openapi_errors);
+        self
+    }
+
     /// Attach an OpenAPI specification extension (`x-*` field) to every operation in this group.
     pub fn extension(mut self, key: impl Into<String>, value: Value) -> Self {
         self.meta
@@ -775,6 +787,7 @@ impl OpenApiRouter<'_> {
                 security: self.meta.security.clone(),
                 group_servers: self.meta.servers.clone(),
                 group_parameters: self.meta.parameters.clone(),
+                group_errors: self.meta.errors.clone(),
                 group_extensions: self.meta.extensions.clone(),
                 responses: vec![Box::new(move |_| {
                     (status_code.clone(), RefOr::Item(response.clone()))
@@ -914,6 +927,11 @@ impl OpenApiRouter<'_> {
         P: Into<RefOr<ParameterSpec>>,
     {
         self.openapi().parameter_with(build)
+    }
+
+    /// Start a nested group documenting all error variants declared by `E: OpenApiErrors`.
+    pub fn errors<E: OpenApiErrors>(&mut self) -> OpenApiGroup<'_> {
+        self.openapi().errors::<E>()
     }
 
     /// Start a nested group with an OpenAPI specification extension (`x-*` field) attached to
@@ -1070,6 +1088,7 @@ impl OpenApiRouter<'_> {
                 security: self.meta.security.clone(),
                 group_servers: self.meta.servers.clone(),
                 group_parameters: self.meta.parameters.clone(),
+                group_errors: self.meta.errors.clone(),
                 group_extensions: self.meta.extensions.clone(),
                 ..RouteOverrides::default()
             },
@@ -1493,6 +1512,14 @@ impl OpenApiRoute<'_> {
             .collect();
         self.collector.mutate_overrides(self.record_index, |o| {
             o.encodings.extend(entries);
+        });
+        self
+    }
+
+    /// Document all error variants declared by `E: OpenApiErrors` on this operation.
+    pub fn errors<E: OpenApiErrors>(&mut self) -> &mut Self {
+        self.collector.mutate_overrides(self.record_index, |o| {
+            o.route_errors.push(E::openapi_errors);
         });
         self
     }

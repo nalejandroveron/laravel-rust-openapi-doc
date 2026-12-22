@@ -25,6 +25,7 @@ struct OpenApiArgs {
     parameters: Vec<ParameterArg>,
     request_body: Option<RequestBodyArg>,
     responses: Vec<ResponseArg>,
+    errors: Vec<Type>,
     callbacks: Vec<CallbackArg>,
     extensions: Vec<(String, TokenStream)>,
 }
@@ -188,6 +189,7 @@ impl Parse for OpenApiArgs {
             parameters: Vec::new(),
             request_body: None,
             responses: Vec::new(),
+            errors: Vec::new(),
             callbacks: Vec::new(),
             extensions: Vec::new(),
         };
@@ -281,6 +283,17 @@ impl Parse for OpenApiArgs {
                     let content;
                     parenthesized!(content in input);
                     out.responses.push(parse_response_arg(&content)?);
+                }
+                "error" => {
+                    input.parse::<Token![=]>()?;
+                    let ty: Type = input.parse()?;
+                    out.errors.push(ty);
+                }
+                "errors" => {
+                    let content;
+                    parenthesized!(content in input);
+                    let list = Punctuated::<Type, Token![,]>::parse_terminated(&content)?;
+                    out.errors.extend(list);
                 }
                 "callback" => {
                     let content;
@@ -1540,6 +1553,7 @@ pub(crate) fn expand(args: TokenStream, func: &ItemFn) -> syn::Result<TokenStrea
             parameters: Vec::new(),
             request_body: None,
             responses: Vec::new(),
+            errors: Vec::new(),
             callbacks: Vec::new(),
             extensions: Vec::new(),
         }
@@ -1580,6 +1594,16 @@ pub(crate) fn expand(args: TokenStream, func: &ItemFn) -> syn::Result<TokenStrea
 
     let response_stmts: Vec<TokenStream> =
         parsed.responses.iter().map(expand_response_stmt).collect();
+
+    let error_stmts: Vec<TokenStream> = parsed
+        .errors
+        .iter()
+        .map(|ty| {
+            quote! {
+                __out.extend(<#ty as ::laravel_rust_openapi_doc::OpenApiErrors>::openapi_errors());
+            }
+        })
+        .collect();
 
     let external_docs_body = if let Some(docs) = &parsed.external_docs {
         let expr = expand_external_docs_expr(docs);
@@ -1712,6 +1736,11 @@ pub(crate) fn expand(args: TokenStream, func: &ItemFn) -> syn::Result<TokenStrea
                     let _ = &registry;
                     let mut __out = ::std::vec::Vec::new();
                     #(#response_stmts)*
+                    __out
+                },
+                errors: || {
+                    let mut __out = ::std::vec::Vec::new();
+                    #(#error_stmts)*
                     __out
                 },
                 callbacks: |registry: &mut ::laravel_rust_openapi_doc::SchemaRegistry| {
@@ -2817,5 +2846,25 @@ mod tests {
             .to_string()
             .contains("may only specify sibling `summary` and `description`")
         );
+    }
+
+    #[test]
+    fn expands_errors_and_singular_error_arguments() {
+        let func = dummy_fn();
+        let expanded = expand(
+            quote! {
+                errors(RunnerPairingError, AuthError),
+                error = BillingError
+            },
+            &func,
+        )
+        .expect("valid errors attributes");
+
+        let rendered = expanded.to_string();
+        assert!(
+            rendered.contains("RunnerPairingError as :: laravel_rust_openapi_doc :: OpenApiErrors")
+        );
+        assert!(rendered.contains("AuthError as :: laravel_rust_openapi_doc :: OpenApiErrors"));
+        assert!(rendered.contains("BillingError as :: laravel_rust_openapi_doc :: OpenApiErrors"));
     }
 }

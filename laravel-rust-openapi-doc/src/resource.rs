@@ -736,6 +736,7 @@ impl Drop for OpenApiResourceRoutes<'_> {
                     group_servers: meta.servers.clone(),
                     route_servers: entry.servers,
                     group_parameters: meta.parameters.clone(),
+                    group_errors: meta.errors.clone(),
                     group_extensions: meta.extensions.clone(),
                     route_parameters: entry
                         .parameters

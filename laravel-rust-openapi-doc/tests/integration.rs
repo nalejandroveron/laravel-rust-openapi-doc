@@ -342,12 +342,13 @@ async fn generates_complete_openapi_3_1_spec_from_laravel_routes() {
     assert_eq!(per_page["schema"]["minimum"], 1);
     assert_eq!(per_page["schema"]["maximum"], 100);
 
-    // 4. Valid<RegisterInput> validation rules -> JSON Schema + 422 ValidationError + public security
+    // 4. Valid<RegisterInput> validation rules -> JSON Schema + 422 ValidationError (problem+json) + public security
     let reg_op = &json["paths"]["/api/register"]["post"];
     assert_eq!(reg_op["security"], serde_json::json!([]));
     assert!(reg_op["responses"]["201"].is_object());
     assert!(
-        reg_op["responses"]["422"]["content"]["application/json"]["schema"]["$ref"].is_string()
+        reg_op["responses"]["422"]["content"]["application/problem+json"]["schema"]["$ref"]
+            .is_string()
     );
     let reg_schema = &json["components"]["schemas"]["RegisterInput"];
     assert_eq!(reg_schema["properties"]["email"]["format"], "email");
@@ -3149,30 +3150,30 @@ async fn supports_richer_laravel_types_optional_paths_pagination_errors_and_rout
         "page query parameter must not be duplicated when Query<T> already declares it"
     );
 
-    // Default standard JSON error schema (`#/components/schemas/ErrorResponse`)
+    // Default RFC 9457 Problem Details error schema (`#/components/schemas/ProblemDetails`)
     let prot_op = &spec["paths"]["/api/protected/{post}"]["get"];
     assert_eq!(
-        prot_op["responses"]["401"]["content"]["application/json"]["schema"]["$ref"],
-        "#/components/schemas/ErrorResponse"
+        prot_op["responses"]["401"]["content"]["application/problem+json"]["schema"]["$ref"],
+        "#/components/schemas/ProblemDetails"
     );
     assert_eq!(
-        prot_op["responses"]["404"]["content"]["application/json"]["schema"]["$ref"],
-        "#/components/schemas/ErrorResponse"
+        prot_op["responses"]["404"]["content"]["application/problem+json"]["schema"]["$ref"],
+        "#/components/schemas/ProblemDetails"
     );
     assert_eq!(
-        spec["components"]["schemas"]["ErrorResponse"]["properties"]["message"]["type"],
+        spec["components"]["schemas"]["ProblemDetails"]["properties"]["detail"]["type"],
         "string"
     );
 
-    // 422 ValidationError is preserved and NOT overwritten by ErrorResponse
+    // 422 ValidationError is preserved as `application/problem+json` and NOT overwritten by ProblemDetails
     let val_op = &spec["paths"]["/api/validated"]["post"];
     assert_eq!(
-        val_op["responses"]["422"]["content"]["application/json"]["schema"]["$ref"],
+        val_op["responses"]["422"]["content"]["application/problem+json"]["schema"]["$ref"],
         "#/components/schemas/ValidationError"
     );
     assert_eq!(
-        val_op["responses"]["400"]["content"]["application/json"]["schema"]["$ref"],
-        "#/components/schemas/ErrorResponse"
+        val_op["responses"]["400"]["content"]["application/problem+json"]["schema"]["$ref"],
+        "#/components/schemas/ProblemDetails"
     );
 
     // Redirects inside `OpenApiRouter`
@@ -3202,7 +3203,39 @@ async fn supports_richer_laravel_types_optional_paths_pagination_errors_and_rout
     app.get("/api/in-group-scalar").await.assert_ok();
     app.get("/api/in-group-swagger").await.assert_ok();
 
-    // 2. RFC 7807 `problem_json_errors()`
+    // 2. Explicit `laravel_json_errors()` opt-in
+    let laravel_err_app = Application::configure()
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_config(|config, _| {
+            config
+                .section_mut::<OpenApiConfig>()
+                .title("Laravel JSON Error API")
+                .laravel_json_errors();
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                route.openapi().group(|route| {
+                    route.get("/protected/{post}", authed_and_bound);
+                });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let laravel_err_spec = openapi_spec(&laravel_err_app).await.to_value().unwrap();
+    assert_eq!(
+        laravel_err_spec["paths"]["/api/protected/{post}"]["get"]["responses"]["401"]["content"]["application/json"]
+            ["schema"]["$ref"],
+        "#/components/schemas/ErrorResponse"
+    );
+    assert_eq!(
+        laravel_err_spec["components"]["schemas"]["ErrorResponse"]["properties"]["message"]["type"],
+        "string"
+    );
+
+    // 2b. Explicit `problem_json_errors()`
     let problem_app = Application::configure()
         .with_providers(|p| {
             p.add(LaravelRustOpenApiProvider);
@@ -5730,11 +5763,12 @@ async fn supports_example_objects_component_examples_and_request_body_metadata()
         serde_json::json!({ "id": 3, "name": "FluentCo" })
     );
     assert_eq!(
-        fluent_op["responses"]["422"]["content"]["application/json"]["examples"]["missing_name"]["summary"],
+        fluent_op["responses"]["422"]["content"]["application/problem+json"]["examples"]["missing_name"]
+            ["summary"],
         "Missing project name"
     );
     assert_eq!(
-        fluent_op["responses"]["400"]["content"]["application/json"]["example"],
+        fluent_op["responses"]["400"]["content"]["application/problem+json"]["example"],
         serde_json::json!({ "message": "Malformed JSON payload" })
     );
 
@@ -7201,4 +7235,399 @@ async fn extracts_doc_comments_for_newtypes_tuple_fields_enum_variants_and_varia
     );
     assert_eq!(region_var["default"], "us-east");
     assert_eq!(region_var["description"], "Deployment region subdomain.");
+}
+
+#[tokio::test]
+async fn supports_openapi_errors_derive_deduplication_and_runtime_problem_json() {
+    use laravel::errors::Status;
+    use laravel::http::{IntoResponse, StatusCode};
+    use serde::Serialize;
+
+    #[derive(Debug, Serialize, OpenApiSchema)]
+    struct PairingData {
+        token: String,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+    enum RunnerPairingError {
+        #[error("Invalid pairing poll secret.")]
+        #[status(401)]
+        #[error_type("INVALID_POLL_SECRET")]
+        InvalidPollSecret,
+
+        #[error("This pairing code has expired.")]
+        #[status(410)]
+        Expired,
+
+        #[error("This pairing request has already been approved.")]
+        #[status(409)]
+        #[error_type("ALREADY_APPROVED")]
+        AlreadyApproved,
+
+        #[error("This pairing request has already been consumed.")]
+        #[status(410)]
+        AlreadyConsumed,
+
+        #[error("This runner is already registered to another organization.")]
+        #[status(StatusCode::CONFLICT)]
+        #[openapi(type = "RUNNER_BELONGS_TO_ANOTHER_ORG")]
+        RunnerBelongsToAnotherOrganization,
+
+        #[error("Internal database failure.")]
+        #[openapi(skip)]
+        Internal,
+    }
+
+    impl IntoResponse for RunnerPairingError {
+        fn into_response(self) -> laravel::http::Response {
+            laravel::Error::from(self).into_response()
+        }
+    }
+
+    #[allow(dead_code)]
+    #[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+    enum OverlapPairingError {
+        // Exact same (status, type, detail) as RunnerPairingError::InvalidPollSecret -> deduplicated
+        #[error("Invalid pairing poll secret.")]
+        #[status(401)]
+        #[error_type("INVALID_POLL_SECRET")]
+        DuplicatePollSecret,
+
+        // Same status + detail as InvalidPollSecret, but DIFFERENT error_type -> kept
+        #[error("Invalid pairing poll secret.")]
+        #[status(401)]
+        #[error_type("REVOKED_POLL_SECRET")]
+        RevokedPollSecret,
+    }
+
+    #[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+    #[error("Quota exceeded for organization.")]
+    #[status(429)]
+    #[error_type("QUOTA_EXCEEDED")]
+    struct QuotaExceededError;
+
+    #[allow(dead_code)]
+    #[derive(Debug, thiserror::Error, OpenApiErrors)]
+    enum WrappedServiceError {
+        #[error(transparent)]
+        #[openapi(flatten)]
+        Pairing(#[from] RunnerPairingError),
+
+        #[error(transparent)]
+        Quota(#[from] QuotaExceededError),
+    }
+
+    #[laravel::input]
+    #[validate(anyone)]
+    #[derive(OpenApiSchema)]
+    struct PairValidationInput {
+        #[validate(required, min_length(4))]
+        code: String,
+    }
+
+    // Case A: `laravel::Result<T>` with `#[openapi(errors(...))]`
+    #[openapi(errors(RunnerPairingError))]
+    async fn poll_laravel_result() -> laravel::Result<Json<PairingData>> {
+        Err(RunnerPairingError::InvalidPollSecret.into())
+    }
+
+    #[openapi(errors(RunnerPairingError))]
+    async fn poll_expired() -> laravel::Result<Json<PairingData>> {
+        Err(RunnerPairingError::Expired.into())
+    }
+
+    // Case B: concrete `Result<T, RunnerPairingError>` with ZERO attributes on handler
+    async fn poll_concrete_result() -> std::result::Result<Json<PairingData>, RunnerPairingError> {
+        Err(RunnerPairingError::AlreadyApproved)
+    }
+
+    // Multiple sources + 3-param deduplication (handler attr + route `.errors::<E>()` + concrete return)
+    #[openapi(errors(RunnerPairingError, OverlapPairingError))]
+    async fn poll_deduped() -> std::result::Result<Json<PairingData>, RunnerPairingError> {
+        Ok(Json(PairingData {
+            token: "ok".to_owned(),
+        }))
+    }
+
+    // Nested `flatten` + `transparent` + explicit `response(...)` override precedence
+    #[openapi(
+        error = WrappedServiceError,
+        response(status = 401, description = "Custom 401 override")
+    )]
+    async fn poll_wrapped() -> laravel::Result<Json<PairingData>> {
+        Err(laravel::Error::from(RunnerPairingError::InvalidPollSecret).context("while polling"))
+    }
+
+    async fn validate_pairing(Valid(input): Valid<PairValidationInput>) -> Json<PairingData> {
+        Json(PairingData { token: input.code })
+    }
+
+    async fn forbidden_endpoint() -> laravel::Result<Json<PairingData>> {
+        Err(laravel::abort_with(403, "Not allowed."))
+    }
+
+    async fn non_openapi_error() -> laravel::Result<Json<PairingData>> {
+        Err(laravel::abort_with(403, "Plain laravel error."))
+    }
+
+    let app = Application::configure()
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_config(|config, _| {
+            config
+                .section_mut::<OpenApiConfig>()
+                .title("Pairing API")
+                .version("1.0.0");
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                route.get("/plain-error", non_openapi_error);
+
+                route.openapi().group(|route| {
+                    route.post("/poll/laravel", poll_laravel_result);
+                    route.post("/poll/expired", poll_expired);
+                    route.post("/poll/concrete", poll_concrete_result);
+                    route
+                        .post("/poll/deduped", poll_deduped)
+                        .errors::<RunnerPairingError>()
+                        .errors::<OverlapPairingError>();
+                    route.post("/poll/wrapped", poll_wrapped);
+                    route.post("/poll/validate", validate_pairing);
+                    route.get("/poll/forbidden", forbidden_endpoint);
+                });
+
+                route
+                    .openapi()
+                    .errors::<QuotaExceededError>()
+                    .group(|route| {
+                        route.get("/poll/group-errors", forbidden_endpoint);
+                    });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let spec = openapi_spec(&app).await.to_value().unwrap();
+
+    // Verify ProblemDetails & ValidationError component schemas
+    let problem_schema = &spec["components"]["schemas"]["ProblemDetails"];
+    assert_eq!(problem_schema["properties"]["type"]["type"], "string");
+    assert!(problem_schema["properties"]["type"].get("format").is_none());
+    assert_eq!(
+        problem_schema["required"],
+        serde_json::json!(["title", "status", "detail"])
+    );
+
+    let validation_schema = &spec["components"]["schemas"]["ValidationError"];
+    assert_eq!(validation_schema["properties"]["detail"]["type"], "string");
+    assert_eq!(validation_schema["properties"]["errors"]["type"], "object");
+    assert_eq!(
+        validation_schema["required"],
+        serde_json::json!(["title", "status", "detail", "errors"])
+    );
+
+    // Case A (`#[openapi(errors(RunnerPairingError))]`) AND Case B (concrete `Result<_, RunnerPairingError>`)
+    // must produce identical error responses.
+    for path in ["/api/poll/laravel", "/api/poll/concrete"] {
+        let responses = &spec["paths"][path]["post"]["responses"];
+
+        // Skipped 500 Internal variant is NOT emitted
+        assert!(responses.get("500").is_none());
+
+        // 401: single variant -> singular `example` with `type`
+        let r401 = &responses["401"];
+        assert_eq!(r401["description"], "Invalid pairing poll secret.");
+        assert_eq!(
+            r401["content"]["application/problem+json"]["schema"]["$ref"],
+            "#/components/schemas/ProblemDetails"
+        );
+        assert_eq!(
+            r401["content"]["application/problem+json"]["example"],
+            serde_json::json!({
+                "type": "INVALID_POLL_SECRET",
+                "title": "Unauthorized",
+                "status": 401,
+                "detail": "Invalid pairing poll secret."
+            })
+        );
+
+        // 409: 2 variants -> named `examples`, both with `type`
+        let r409 = &responses["409"];
+        let r409_examples = &r409["content"]["application/problem+json"]["examples"];
+        assert_eq!(
+            r409_examples["AlreadyApproved"]["value"],
+            serde_json::json!({
+                "type": "ALREADY_APPROVED",
+                "title": "Conflict",
+                "status": 409,
+                "detail": "This pairing request has already been approved."
+            })
+        );
+        assert_eq!(
+            r409_examples["RunnerBelongsToAnotherOrganization"]["value"],
+            serde_json::json!({
+                "type": "RUNNER_BELONGS_TO_ANOTHER_ORG",
+                "title": "Conflict",
+                "status": 409,
+                "detail": "This runner is already registered to another organization."
+            })
+        );
+
+        // 410: 2 variants -> named `examples`, BOTH without `type` field
+        let r410 = &responses["410"];
+        let r410_examples = &r410["content"]["application/problem+json"]["examples"];
+        assert_eq!(
+            r410_examples["Expired"]["value"],
+            serde_json::json!({
+                "title": "Gone",
+                "status": 410,
+                "detail": "This pairing code has expired."
+            })
+        );
+        assert!(r410_examples["Expired"]["value"].get("type").is_none());
+        assert_eq!(
+            r410_examples["AlreadyConsumed"]["value"],
+            serde_json::json!({
+                "title": "Gone",
+                "status": 410,
+                "detail": "This pairing request has already been consumed."
+            })
+        );
+        assert!(
+            r410_examples["AlreadyConsumed"]["value"]
+                .get("type")
+                .is_none()
+        );
+    }
+
+    // 3-param deduplication across concrete Result + #[openapi(errors(...))] + route `.errors::<E>()`
+    let dedup_401 = &spec["paths"]["/api/poll/deduped"]["post"]["responses"]["401"]["content"]["application/problem+json"]
+        ["examples"];
+    assert_eq!(
+        dedup_401.as_object().unwrap().len(),
+        2,
+        "exact duplicate (401, INVALID_POLL_SECRET, detail) must deduplicate, while distinct type REVOKED_POLL_SECRET stays"
+    );
+    assert!(dedup_401.get("InvalidPollSecret").is_some());
+    assert!(dedup_401.get("RevokedPollSecret").is_some());
+
+    // Wrapped (`flatten` + `transparent` struct) + explicit `response(status = 401, ...)` override
+    let wrapped_responses = &spec["paths"]["/api/poll/wrapped"]["post"]["responses"];
+    assert_eq!(
+        wrapped_responses["401"]["description"],
+        "Custom 401 override"
+    );
+    assert_eq!(
+        wrapped_responses["429"]["content"]["application/problem+json"]["example"],
+        serde_json::json!({
+            "type": "QUOTA_EXCEEDED",
+            "title": "Too Many Requests",
+            "status": 429,
+            "detail": "Quota exceeded for organization."
+        })
+    );
+
+    // Group-level `.errors::<QuotaExceededError>()`
+    assert_eq!(
+        spec["paths"]["/api/poll/group-errors"]["get"]["responses"]["429"]["content"]["application/problem+json"]
+            ["example"]["type"],
+        "QUOTA_EXCEEDED"
+    );
+
+    // --- Live HTTP runtime checks for ProblemJsonMiddleware ---
+
+    // 1. Domain error WITH `#[error_type("INVALID_POLL_SECRET")]`
+    let res = app.post("/api/poll/laravel").await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(res.header("content-type"), Some("application/problem+json"));
+    assert_eq!(
+        res.json(),
+        serde_json::json!({
+            "type": "INVALID_POLL_SECRET",
+            "title": "Unauthorized",
+            "status": 401,
+            "detail": "Invalid pairing poll secret."
+        })
+    );
+
+    // 2. Domain error WITHOUT `#[error_type]` omits `type`
+    let res = app.post("/api/poll/expired").await;
+    assert_eq!(res.status(), StatusCode::GONE);
+    assert_eq!(res.header("content-type"), Some("application/problem+json"));
+    let body = res.json();
+    assert!(body.get("type").is_none());
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "title": "Gone",
+            "status": 410,
+            "detail": "This pairing code has expired."
+        })
+    );
+
+    // 3. Concrete Result<T, RunnerPairingError> returning `#[error_type("ALREADY_APPROVED")]`
+    let res = app.post("/api/poll/concrete").await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(res.header("content-type"), Some("application/problem+json"));
+    assert_eq!(
+        res.json(),
+        serde_json::json!({
+            "type": "ALREADY_APPROVED",
+            "title": "Conflict",
+            "status": 409,
+            "detail": "This pairing request has already been approved."
+        })
+    );
+
+    // 4. Nested flattened error delegates `error_type`, and `.context(...)`-wrapped errors preserve
+    //    both status and `#[error_type("INVALID_POLL_SECRET")]` at runtime.
+    assert_eq!(
+        WrappedServiceError::Pairing(RunnerPairingError::InvalidPollSecret).error_type(),
+        Some("INVALID_POLL_SECRET")
+    );
+    let res = app.post("/api/poll/wrapped").await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(res.header("content-type"), Some("application/problem+json"));
+    assert_eq!(res.json()["type"], "INVALID_POLL_SECRET");
+
+    // 5. Validation error (`Valid<T>`) returns 422 `application/problem+json` with `errors`
+    let res = app
+        .post("/api/poll/validate")
+        .json(serde_json::json!({ "code": "ab" }))
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(res.header("content-type"), Some("application/problem+json"));
+    let val_body = res.json();
+    assert_eq!(val_body["status"], 422);
+    assert!(val_body["title"].is_string());
+    assert!(val_body["detail"].is_string());
+    assert!(val_body["errors"]["code"].is_array());
+    assert!(val_body.get("type").is_none());
+
+    // 6. Plain `abort_with(403, ...)` on `.openapi()` endpoint renders `application/problem+json`
+    let res = app.get("/api/poll/forbidden").await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(res.header("content-type"), Some("application/problem+json"));
+    assert_eq!(
+        res.json(),
+        serde_json::json!({
+            "title": "Forbidden",
+            "status": 403,
+            "detail": "Not allowed."
+        })
+    );
+
+    // 7. Non-`.openapi()` route is NOT rewritten to `application/problem+json`
+    let res = app
+        .get("/api/plain-error")
+        .header("accept", "application/json")
+        .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(res.header("content-type"), Some("application/json"));
+    assert_eq!(
+        res.json(),
+        serde_json::json!({ "message": "Plain laravel error." })
+    );
 }

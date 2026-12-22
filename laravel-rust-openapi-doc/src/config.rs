@@ -69,16 +69,19 @@ pub enum DocsUi {
 }
 
 /// Default response body format applied to inferred `4xx` / `5xx` error responses that do not
-/// already declare a body schema (such as `422 ValidationError` or explicit `body = ...`).
+/// already declare a body schema (such as `422 ValidationError`, `OpenApiErrors`, or explicit
+/// `body = ...`).
 #[derive(Debug, Clone, Default)]
 pub enum ErrorResponseFormat {
-    /// Laravel's standard JSON error envelope: `application/json` with `{ "message": "..." }`
-    /// (`#/components/schemas/ErrorResponse`). This is the default.
-    #[default]
-    LaravelJson,
     /// RFC 7807 / RFC 9457 Problem Details: `application/problem+json`
-    /// (`#/components/schemas/ProblemDetails`).
+    /// (`#/components/schemas/ProblemDetails`). This is the default and matches
+    /// [`ProblemJsonMiddleware`](crate::ProblemJsonMiddleware) automatically attached to every
+    /// `.openapi()` route group.
+    #[default]
     ProblemJson,
+    /// Laravel's standard JSON error envelope: `application/json` with `{ "message": "..." }`
+    /// (`#/components/schemas/ErrorResponse`).
+    LaravelJson,
     /// Custom media type and schema builder (configured via [`OpenApiConfig::error_response`]).
     Custom {
         /// Response media type (e.g. `"application/problem+json"` or `"application/json"`).
@@ -376,7 +379,7 @@ pub struct OpenApiConfig {
     /// `Authenticate` middleware and no more-specific middleware rule matched.
     pub default_auth_security: Option<Vec<SecurityRequirement>>,
     /// Default body format attached to inferred `4xx` / `5xx` error responses without an explicit
-    /// body schema. Defaults to [`ErrorResponseFormat::LaravelJson`] (`{ "message": "..." }`).
+    /// body schema. Defaults to [`ErrorResponseFormat::ProblemJson`] (`application/problem+json`).
     pub error_response_format: ErrorResponseFormat,
     /// Explicit path-level [`PathItem`] metadata merged onto `paths.<path>` (`$ref`, `summary`,
     /// `description`, `servers`, `parameters`, `extensions`, or manual operations).
@@ -869,8 +872,17 @@ impl OpenApiConfig {
 
     /// Document inferred `4xx` / `5xx` error responses using RFC 7807 / RFC 9457
     /// `application/problem+json` (`#/components/schemas/ProblemDetails`).
+    ///
+    /// This is already the default for all OpenAPI endpoints.
     pub fn problem_json_errors(&mut self) -> &mut Self {
         self.error_response_format = ErrorResponseFormat::ProblemJson;
+        self
+    }
+
+    /// Document inferred `4xx` / `5xx` error responses using Laravel's `{ "message": "..." }`
+    /// JSON envelope (`application/json`, `#/components/schemas/ErrorResponse`).
+    pub fn laravel_json_errors(&mut self) -> &mut Self {
+        self.error_response_format = ErrorResponseFormat::LaravelJson;
         self
     }
 

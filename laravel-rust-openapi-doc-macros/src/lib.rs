@@ -1,6 +1,7 @@
 //! Procedural macros for `laravel-rust-openapi-doc`.
 
 mod attrs;
+mod errors_derive;
 mod operation_attr;
 mod resource_macro;
 mod schema_derive;
@@ -53,6 +54,29 @@ use syn::{DeriveInput, ItemFn, parse_macro_input};
 pub fn derive_openapi_schema(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     match schema_derive::expand(&input) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Derive `OpenApiErrors` for error enums and structs.
+///
+/// Works directly alongside `thiserror::Error` and `laravel::errors::Status`, reading:
+/// - `#[status(401)]` / `#[status(StatusCode::CONFLICT)]` on variants or containers
+/// - `#[error("...")]` from `thiserror` as the RFC 9457 `detail` message
+/// - `#[error_type("INVALID_POLL_SECRET")]` (or `#[openapi(type = "INVALID_POLL_SECRET")]`) as
+///   the RFC 9457 `type` field (emitted in both OpenAPI examples and runtime `application/problem+json`
+///   responses)
+/// - `///` doc comments and `#[openapi(description = "...", detail = "...", example_name = "...", body = CustomDto, content_type = "...", skip, flatten)]`
+///
+/// Non-generic types automatically register themselves via `inventory` so concrete
+/// `Result<T, MyError>` return types infer all error responses without handler annotations, and
+/// runtime `ProblemJsonMiddleware` resolves `#[error_type("...")]` on live `laravel::Error`
+/// values automatically.
+#[proc_macro_derive(OpenApiErrors, attributes(openapi, status, error, error_type))]
+pub fn derive_openapi_errors(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match errors_derive::expand(&input) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }

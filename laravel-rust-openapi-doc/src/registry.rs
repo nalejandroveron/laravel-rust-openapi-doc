@@ -4,6 +4,7 @@ use std::any::TypeId;
 
 use serde_json::Value;
 
+use crate::errors::OpenApiErrorVariant;
 use crate::schema::SchemaRegistry;
 use crate::spec::{
     CallbackSpec, ExternalDocumentation, ParameterSpec, RefOr, RequestBodySpec, ResponseSpec,
@@ -17,6 +18,9 @@ pub type RequestBodyAnnotationFn = fn(&mut SchemaRegistry, &mut Option<RefOr<Req
 
 /// Builder function for handler-annotated responses.
 pub type ResponseAnnotationFn = fn(&mut SchemaRegistry) -> Vec<(String, RefOr<ResponseSpec>)>;
+
+/// Builder function for handler-annotated error types (`#[openapi(errors(...))]`).
+pub type ErrorAnnotationFn = fn() -> Vec<OpenApiErrorVariant>;
 
 /// Builder function for handler-annotated callbacks.
 pub type CallbackAnnotationFn = fn(&mut SchemaRegistry) -> Vec<(String, RefOr<CallbackSpec>)>;
@@ -52,6 +56,8 @@ pub struct HandlerAnnotation {
     pub request_body: RequestBodyAnnotationFn,
     /// Additional documented responses declared on the handler.
     pub responses: ResponseAnnotationFn,
+    /// Documented error variants declared on the handler via `#[openapi(errors(...))]`.
+    pub errors: ErrorAnnotationFn,
     /// Additional documented callbacks declared on the handler.
     pub callbacks: CallbackAnnotationFn,
     /// Specification extensions (`x-*` fields) declared on the handler.

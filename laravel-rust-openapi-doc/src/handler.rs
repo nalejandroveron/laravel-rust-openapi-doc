@@ -24,6 +24,7 @@ use laravel::validation::{Valid, ValidRequest, ValidatesRequest};
 use laravel::view::{Html, View};
 use serde_json::{Value, json};
 
+use crate::errors::{OpenApiErrorVariant, PROBLEM_JSON_MEDIA_TYPE, find_error_variants};
 use crate::schema::{OpenApiSchema, SchemaRegistry};
 use crate::spec::{MediaTypeSpec, ParameterLocation, ParameterSpec, RequestBodySpec, ResponseSpec};
 
@@ -55,6 +56,9 @@ pub struct OperationDraft {
     pub positional_path_schemas: Option<Vec<(Value, bool)>>,
     /// Responses inferred from extractors (400/401/404/422) and handler return type (200/201/204).
     pub responses: IndexMap<String, ResponseSpec>,
+    /// Structured error variants inferred from concrete `Result<T, E>` return types whose `E`
+    /// derives `OpenApiErrors`.
+    pub error_variants: Vec<OpenApiErrorVariant>,
     /// Whether any extractor requires authentication (e.g. `Authenticated<U>`).
     pub requires_auth: bool,
 }
@@ -226,7 +230,10 @@ impl<T: OpenApiSchema + ValidatesRequest> OpenApiInput for Valid<T> {
             op.response_if_absent("403", ResponseSpec::empty("Forbidden"));
         }
         let err_schema = registry.validation_error_schema();
-        op.response_if_absent("422", ResponseSpec::json("Validation failed", err_schema));
+        op.response_if_absent(
+            "422",
+            ResponseSpec::media("Validation failed", PROBLEM_JSON_MEDIA_TYPE, err_schema),
+        );
     }
 }
 
@@ -391,9 +398,12 @@ impl OpenApiOutput for () {
     }
 }
 
-impl<T: OpenApiOutput, E> OpenApiOutput for Result<T, E> {
+impl<T: OpenApiOutput, E: 'static> OpenApiOutput for Result<T, E> {
     fn describe(op: &mut OperationDraft, registry: &mut SchemaRegistry) {
         T::describe(op, registry);
+        if let Some(variants) = find_error_variants(TypeId::of::<E>()) {
+            op.error_variants.extend(variants);
+        }
     }
 }
 

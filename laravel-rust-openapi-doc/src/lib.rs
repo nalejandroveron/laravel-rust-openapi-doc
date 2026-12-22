@@ -61,6 +61,7 @@
 pub mod builder;
 pub mod config;
 pub mod docs;
+pub mod errors;
 pub mod handler;
 pub mod provider;
 pub mod registry;
@@ -75,8 +76,14 @@ pub use config::{
     DEFAULT_DOCS_PATH, DEFAULT_OUTPUT_PATH, DEFAULT_SCALAR_SCRIPT_URL, DEFAULT_SCHEMA_PATH, DocsUi,
     ErrorResponseFormat, OpenApiConfig, ScalarConfig, ScalarLayout, ScalarTheme,
 };
+pub use errors::{
+    OpenApiErrorVariant, OpenApiErrors, PROBLEM_JSON_MEDIA_TYPE, ProblemJsonMiddleware,
+    build_problem_example, format_problem_json_response,
+};
 pub use handler::{ModelBinding, OpenApiHandler, OpenApiInput, OpenApiOutput, OperationDraft};
-pub use laravel_rust_openapi_doc_macros::{OpenApiSchema, openapi, openapi_resource};
+pub use laravel_rust_openapi_doc_macros::{
+    OpenApiErrors, OpenApiSchema, openapi, openapi_resource,
+};
 pub use provider::{
     ApplicationExt, LaravelRustOpenApiProvider, OpenApiApplication, OpenApiDocument,
     OpenApiGenerateCommand, WriteOutcome, is_serve_invocation, openapi_spec, sync_openapi_file,
@@ -100,6 +107,7 @@ pub use spec::{
 
 /// Convenient imports for route files, handlers, and DTOs.
 pub mod prelude {
+    pub use crate::errors::{OpenApiErrorVariant, OpenApiErrors};
     pub use crate::resource::OpenApiResource;
     pub use crate::routing::{OpenApiRouteGroupExt, OpenApiRouterExt};
     pub use crate::schema::OpenApiSchema;
@@ -110,16 +118,20 @@ pub mod prelude {
         ParameterLocation, ParameterSpec, ParameterStyle, PathItem, RefOr, Reference,
         RequestBodySpec, ResponseSpec, Server, ServerVariable, Tag, XmlSpec,
     };
-    pub use laravel_rust_openapi_doc_macros::{OpenApiSchema, openapi, openapi_resource};
+    pub use laravel_rust_openapi_doc_macros::{
+        OpenApiErrors, OpenApiSchema, openapi, openapi_resource,
+    };
 }
 
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::errors::{ErrorTypeProbe, FallbackRuntimeErrorType, LookupRuntimeErrorType};
     pub use crate::resource::{
         __AddResourceAction, __ResourceMissing, __ResourceProbe, __SkipResourceAction,
     };
     pub use indexmap::IndexMap;
     pub use inventory;
+    pub use laravel::http::StatusCode;
     pub use laravel::routing::{Action, RouteModel};
     pub use serde_json;
 
