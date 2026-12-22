@@ -1,4 +1,4 @@
-//! Built-in [`OpenApiSchema`] implementations for `laravel-rust` 0.4 types.
+//! Built-in [`OpenApiSchema`] implementations for `laravel-rust` 0.5 types.
 
 use indexmap::IndexMap;
 use laravel::hash::Password;

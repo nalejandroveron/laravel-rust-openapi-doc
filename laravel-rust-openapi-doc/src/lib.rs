@@ -1,5 +1,5 @@
 //! OpenAPI 3.1.0 generation, validation-aware schema derivation, route introspection, CLI export,
-//! and interactive docs for `laravel-rust` 0.4 applications.
+//! and interactive docs for `laravel-rust` 0.5 applications.
 //!
 //! # Quick Start
 //!

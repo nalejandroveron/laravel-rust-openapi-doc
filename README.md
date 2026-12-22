@@ -1,6 +1,6 @@
 # laravel-rust-openapi-doc
 
-OpenAPI **3.1.0** generation, validation-aware schema derivation, route introspection, CLI export, and interactive docs (Scalar / Swagger UI) for [`laravel-rust`](https://crates.io/crates/laravel-rust) 0.4 applications.
+OpenAPI **3.1.0** generation, validation-aware schema derivation, route introspection, CLI export, and interactive docs (Scalar / Swagger UI) for [`laravel-rust`](https://crates.io/crates/laravel-rust) 0.5 applications.
 
 - **Zero-boilerplate inference**: derives request bodies, path/query parameters, pagination, middleware headers/errors, and responses directly from handler signatures.
 - **Validation & model aware**: translates `#[validate(...)]`, `#[serde(...)]`, `#[model]`, `Sometimes<T>`, and Laravel built-in types into JSON Schema 2020-12.
@@ -10,7 +10,7 @@ OpenAPI **3.1.0** generation, validation-aware schema derivation, route introspe
 
 ## Installation
 
-Add `laravel-rust-openapi-doc` to your `Cargo.toml` (requires Rust 1.99+ and `laravel-rust` 0.4):
+Add `laravel-rust-openapi-doc` to your `Cargo.toml` (requires Rust 1.99+ and `laravel-rust` 0.5):
 
 ```toml
 [dependencies]
