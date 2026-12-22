@@ -881,6 +881,10 @@ impl OpenApiConfig {
 
     /// Document inferred `4xx` / `5xx` error responses using Laravel's `{ "message": "..." }`
     /// JSON envelope (`application/json`, `#/components/schemas/ErrorResponse`).
+    ///
+    /// Note that `.openapi()` route groups still attach
+    /// [`ProblemJsonMiddleware`](crate::ProblemJsonMiddleware) at runtime unless removed with
+    /// `.without_middleware::<ProblemJsonMiddleware>()`.
     pub fn laravel_json_errors(&mut self) -> &mut Self {
         self.error_response_format = ErrorResponseFormat::LaravelJson;
         self
@@ -903,7 +907,7 @@ impl OpenApiConfig {
     }
 
     /// Emit empty bodies (description only) on inferred `4xx` / `5xx` error responses instead of
-    /// Laravel's standard `{ "message": "..." }` JSON error schema.
+    /// the default RFC 9457 `application/problem+json` error schema.
     pub fn empty_error_responses(&mut self) -> &mut Self {
         self.error_response_format = ErrorResponseFormat::Empty;
         self

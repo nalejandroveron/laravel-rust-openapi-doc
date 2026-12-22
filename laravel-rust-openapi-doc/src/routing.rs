@@ -321,6 +321,10 @@ pub(crate) struct GroupMeta {
 /// Extension trait adding `.openapi()` and docs route mount helpers to Laravel's [`Router`].
 pub trait OpenApiRouterExt {
     /// Start an OpenAPI-documented route group on this router.
+    ///
+    /// Automatically attaches [`ProblemJsonMiddleware`] so errors returned by routes in this group
+    /// render as RFC 9457 `application/problem+json` (use
+    /// `.without_middleware::<ProblemJsonMiddleware>()` to opt out).
     fn openapi(&mut self) -> OpenApiGroup<'_>;
 
     /// Mount the OpenAPI JSON schema endpoint (`GET <path>`) directly on this router (inheriting
@@ -377,6 +381,10 @@ impl OpenApiRouterExt for Router {
 /// ```
 pub trait OpenApiRouteGroupExt<'a> {
     /// Upgrade this [`RouteGroup`] into an OpenAPI-documented [`OpenApiGroup`].
+    ///
+    /// Automatically attaches [`ProblemJsonMiddleware`] so errors returned by routes in this group
+    /// render as RFC 9457 `application/problem+json` (use
+    /// `.without_middleware::<ProblemJsonMiddleware>()` to opt out).
     fn openapi(self) -> OpenApiGroup<'a>;
 }
 

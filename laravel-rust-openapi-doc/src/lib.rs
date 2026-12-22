@@ -49,6 +49,18 @@
 //! }
 //! ```
 //!
+//! # Typed Errors & RFC 9457 Problem Details
+//!
+//! Every `.openapi()` route group automatically attaches [`ProblemJsonMiddleware`] and defaults
+//! [`OpenApiConfig::error_response_format`] to [`ErrorResponseFormat::ProblemJson`] so both the
+//! OpenAPI spec and live runtime error responses return RFC 9457 `application/problem+json`
+//! (`ProblemDetails`, and `ValidationError` with `errors` for `422` validation failures).
+//!
+//! Derive [`OpenApiErrors`] alongside `thiserror::Error` and `laravel::errors::Status` (with
+//! optional `#[error_type("...")]`, `#[openapi(skip)]`, `#[openapi(flatten)]`, or
+//! `#[openapi(body = ...)]`) to document domain errors automatically from concrete
+//! `Result<T, MyError>` return types or via `#[openapi(errors(MyError))]` / `.errors::<MyError>()`.
+//!
 //! # Cargo Features
 //!
 //! By default this crate depends on `laravel-rust` with `default-features = false` so API-only

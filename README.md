@@ -214,8 +214,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> Json<User> {
 From the handler's Rust signature alone, `laravel-rust-openapi-doc` infers:
 - **Success responses & pagination parameters**: `Json<T>` (`200`), `Created<T>` (`201`), `NoContent` (`204`), `laravel::Result<T>` (unwraps `T`), `Html`, `View`, `String`, `&'static str`, `File`, `Download`, `laravel::storage::FileResponse`, `Streamed` (emitting OpenAPI 3.1.0 `contentMediaType: "application/octet-stream"` without deprecated `format: "binary"`), `EventStream`, `JsonStream`, `Redirect`, `Page` (with the `inertia` feature), plus status/header tuple responses such as `(StatusCode, T)`, `([(K, V); N], T)`, `(StatusCode, [(K, V); N], T)`, `(HeaderMap, T)`, `(StatusCode, HeaderMap, T)`, `(AppendHeaders<I>, T)`, and `(StatusCode, AppendHeaders<I>, T)`. Returning `Paginator<T>` / `SimplePaginator<T>` automatically adds the optional `?page` query parameter, and `CursorPaginator<T>` adds `?cursor` (deduplicated if an explicit `Query<T>` already defines it).
 - **Optional route parameters & redirects**: trailing optional segments such as `/archive/{year?}/{month?}` automatically expand into concrete OpenAPI paths (`/archive`, `/archive/{year}`, `/archive/{year}/{month}`) matching Laravel's matcher, and `route.redirect(...)` / `route.permanent_redirect(...)` document `302` / `301` responses with `Location` headers inside `.openapi().group(...)`.
-- **RFC 9457 Problem Details (`application/problem+json`) & `#[derive(OpenApiErrors)]`**: every `.openapi()` route group automatically attaches `ProblemJsonMiddleware` and defaults `OpenApiConfig::error_response_format` to `ErrorResponseFormat::ProblemJson` so both the OpenAPI spec and live runtime HTTP error responses return RFC 9457 `application/problem+json` (`#/components/schemas/ProblemDetails`, and `#/components/schemas/ValidationError` with `errors` for `422` validation failures). Derive `#[derive(OpenApiErrors)]` alongside `thiserror::Error` and `laravel::errors::Status` (with optional `#[error_type("...")]` or `#[openapi(type = "...")]`, `#[openapi(skip)]`, `#[openapi(flatten)]`, and `#[openapi(body = CustomDto)]`) to auto-generate grouped & deduplicated `application/problem+json` error responses and live `type` fields — automatically for concrete `Result<T, MyError>` return types, or via `#[openapi(errors(MyError))]` / `.errors::<MyError>()` on handlers, routes, and groups. Override the default inferred error schema globally on `OpenApiConfig` with `.laravel_json_errors()`, `.error_response::<MyError>("application/problem+json")`, `.error_response_json::<MyError>()`, or `.empty_error_responses()`.
-- **Built-in extractors & standard errors**: `Valid<T>` / `ValidRequest<T>` (`400`, `422` with Laravel's `ValidationError` schema, plus `401` + authentication when `T` has `#[validate(authenticated)]` and `403` when `T` has `#[validate(authorize(...))]`, switching automatically to `multipart/form-data` with inferred `encoding` when `T` contains `UploadedFile`), `Json<T>` (`400`, `415`, `422`), `laravel::axum::Form<T>` (`application/x-www-form-urlencoded` with `encoding`, `400`, `415`, `422`), `Query<T>` (`400` when any field is required), `Params<T>` / direct `#[model]` extractors (`post: Post`) / `Bound<M>` (`404`; resolves custom `{param:column}` keys like `{post:slug}` from the model's field schema, strips `.domain("{account}.example.com")` variables from URI path parameters, and emits operation-level `servers` with `ServerVariable` entries), `Authenticated<U>` (`401`), plus non-documenting/optional extractors `Option<Authenticated<U>>` (does not force `401` or security), `Auth<U>`, `EmailVerification<U>`, `Passwords<U>`, `Inject<T>`, `Section<T>`, `RequestId`, `Session`, `Request`, and `Inertia` / `Option<Inertia>` (with the `inertia` feature).
+- **RFC 9457 Problem Details (`application/problem+json`) & `#[derive(OpenApiErrors)]`**: every `.openapi()` route group automatically attaches `ProblemJsonMiddleware` and defaults `OpenApiConfig::error_response_format` to `ErrorResponseFormat::ProblemJson`, emitting `#/components/schemas/ProblemDetails` (and `#/components/schemas/ValidationError` for `422` validation failures) both in the spec and at runtime. Derive `#[derive(OpenApiErrors)]` on domain error enums/structs to auto-document grouped & deduplicated error responses and emit live RFC 9457 `type` fields (see [Typed Errors & RFC 9457 Problem Details](#5-typed-errors-deriveopenapierrors--rfc-9457-problem-details)).
+- **Built-in extractors & standard errors**: `Valid<T>` / `ValidRequest<T>` (`400`, `422` `application/problem+json` with `ValidationError` schema, plus `401` + authentication when `T` has `#[validate(authenticated)]` and `403` when `T` has `#[validate(authorize(...))]`, switching automatically to `multipart/form-data` with inferred `encoding` when `T` contains `UploadedFile`), `Json<T>` (`400`, `415`, `422`), `laravel::axum::Form<T>` (`application/x-www-form-urlencoded` with `encoding`, `400`, `415`, `422`), `Query<T>` (`400` when any field is required), `Params<T>` / direct `#[model]` extractors (`post: Post`) / `Bound<M>` (`404`; resolves custom `{param:column}` keys like `{post:slug}` from the model's field schema, strips `.domain("{account}.example.com")` variables from URI path parameters, and emits operation-level `servers` with `ServerVariable` entries), `Authenticated<U>` (`401`), plus non-documenting/optional extractors `Option<Authenticated<U>>` (does not force `401` or security), `Auth<U>`, `EmailVerification<U>`, `Passwords<U>`, `Inject<T>`, `Section<T>`, `RequestId`, `Session`, `Request`, and `Inertia` / `Option<Inertia>` (with the `inertia` feature).
 - **Built-in middleware & Precognition**:
   - `Throttle` → `429 Too Many Requests` (with `Retry-After`) plus `X-RateLimit-Limit` / `X-RateLimit-Remaining` headers on every response.
   - `RequireVerifiedEmail` → `403` (`Email address is not verified`).
@@ -230,7 +230,146 @@ Use `response(status = ..., description = "...", body = ..., content_type = "...
 - **Document non-JSON media types & response headers** (e.g. `text/csv`, `application/pdf`, multi-media content negotiation via `content(...)`, or `ETag` / `Content-Disposition` headers).
 - **Override an inferred response** (e.g. customizing the `200` description or documenting a handler returning a dynamic `Response`).
 
-### 5. Per-Group & Per-Route Security
+### 5. Typed Errors (`#[derive(OpenApiErrors)]`) & RFC 9457 Problem Details
+
+Every `.openapi()` route group automatically attaches `ProblemJsonMiddleware` and defaults `OpenApiConfig::error_response_format` to `ErrorResponseFormat::ProblemJson`, keeping the generated OpenAPI specification and live runtime HTTP error responses aligned on RFC 9457 `application/problem+json`:
+
+- **Runtime error formatting (`ProblemJsonMiddleware`)**: errors returned from any `.openapi()` endpoint render with `Content-Type: application/problem+json` and `{ "title", "status", "detail" }`, plus:
+  - `"type"` whenever the error (or any cause in its `error.chain()`, including `.context(...)`-wrapped errors) declares `#[error_type("...")]` or `#[openapi(type = "...")]` via `#[derive(OpenApiErrors)]` (omitted when not declared).
+  - `"errors"` for `422` `Valid<T>` / `InvalidInput` validation failures (even when session middleware is active and `Accept: application/json` is omitted).
+  - Non-body headers such as `Retry-After` and `X-RateLimit-*` are preserved; non-error responses, responses already returning `application/problem+json`, and routes outside `.openapi()` are left untouched.
+- **OpenAPI error schemas**: inferred `4xx`/`5xx` error responses default to `application/problem+json` with `#/components/schemas/ProblemDetails` (`required: ["title", "status", "detail"]`, optional `type` and `instance`), while `422` validation responses emit `#/components/schemas/ValidationError` (`required: ["title", "status", "detail", "errors"]`).
+
+#### Deriving `OpenApiErrors` on domain error enums and structs
+
+Place `#[derive(OpenApiErrors)]` directly alongside `thiserror::Error` and `laravel::errors::Status`. It reuses `#[status(...)]` and `#[error("...")]` and supports container- and variant-level customization:
+
+- **`#[status(401)]` / `#[status(StatusCode::CONFLICT)]`** (or `#[openapi(status = ...)]`): sets the HTTP status code on a variant or container (defaults to `500` if omitted on both).
+- **`#[error("...")]` / `#[openapi(detail = "...")]`**: populates the RFC 9457 `detail` in OpenAPI examples (`#[openapi(detail = "...")]` overrides `#[error("...")]`, useful when `thiserror` uses format placeholders like `"{0}"`).
+- **`#[error_type("...")]` / `#[openapi(type = "...")]`**: sets the machine-readable RFC 9457 `type` field for both OpenAPI examples and live runtime responses (`OpenApiErrors::error_type(&self)`).
+- **`///` doc comments / `#[openapi(description = "...")]`**: sets the OpenAPI response description (falling back to `detail`, then the HTTP reason phrase).
+- **`#[openapi(example_name = "...")]`**: overrides the named example key when multiple variants share a status code (defaults to the Rust variant name).
+- **`#[openapi(skip)]`**: excludes internal/non-public variants from the OpenAPI spec.
+- **`#[openapi(flatten)]` & `#[error(transparent)]`**: `#[openapi(flatten)]` on a single-field variant delegates both documented variants and runtime `error_type(&self)` to the inner `OpenApiErrors` type. On non-generic enums, `#[error(transparent)]` without an explicit `#[status(...)]` automatically looks up registered inner `OpenApiErrors` variants via `inventory` without requiring an `OpenApiErrors` bound on the inner type.
+- **`#[openapi(body = CustomDto)]` & `#[openapi(content_type = "...")]`**: overrides the response body schema (and optional media type, defaulting to `application/problem+json`) on a container or variant; mixed schemas under the same status code merge via `oneOf`.
+
+```rust
+use laravel::errors::Status;
+use laravel::http::StatusCode;
+use laravel_rust_openapi_doc::prelude::*;
+
+#[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+pub enum RunnerPairingError {
+    #[error("Invalid pairing poll secret.")]
+    #[status(401)]
+    #[error_type("INVALID_POLL_SECRET")]
+    InvalidPollSecret,
+
+    #[error("This pairing code has expired.")]
+    #[status(410)]
+    Expired,
+
+    #[error("This pairing request has already been consumed.")]
+    #[status(410)]
+    AlreadyConsumed,
+
+    #[error("This pairing request has already been approved.")]
+    #[status(StatusCode::CONFLICT)]
+    #[openapi(type = "ALREADY_APPROVED")]
+    AlreadyApproved,
+
+    #[error("Internal database failure")]
+    #[openapi(skip)]
+    Internal,
+}
+
+#[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+#[error("Quota exceeded for organization.")]
+#[status(429)]
+#[error_type("QUOTA_EXCEEDED")]
+pub struct QuotaExceededError;
+
+#[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+pub enum ServiceError {
+    #[error(transparent)]
+    #[openapi(flatten)]
+    Pairing(#[from] RunnerPairingError),
+
+    /// Automatically inherits `QuotaExceededError` variants without requiring a trait bound.
+    #[error(transparent)]
+    Quota(#[from] QuotaExceededError),
+}
+```
+
+#### Attaching errors to handlers, routes & groups
+
+Non-generic `#[derive(OpenApiErrors)]` types auto-register via `inventory`, so errors can be attached in four ways:
+
+1. **Automatic inference from concrete return types**: handlers returning `Result<T, MyError>` automatically document all variants of `MyError` without any extra attribute.
+2. **Handler attribute (`#[openapi(errors(...))]` / `#[openapi(error = ...)]`)**: attach one or more error types when the handler returns type-erased `laravel::Result<T>` (or for generic error types).
+3. **Group level (`.errors::<E>()`)**: apply shared errors to every route (and `openapi_resource!`) inside an `OpenApiGroup` or nested `OpenApiRouter`.
+4. **Route level (`.errors::<E>()`)**: attach errors fluently on an individual `OpenApiRoute`.
+
+```rust
+use laravel::prelude::*;
+use laravel_rust_openapi_doc::prelude::*;
+
+// 1. Concrete `Result<T, RunnerPairingError>` infers 401, 409, and 410 automatically
+pub async fn poll_concrete() -> Result<Json<PollStatus>, RunnerPairingError> {
+    Err(RunnerPairingError::AlreadyApproved)
+}
+
+// 2. Type-erased `laravel::Result<T>` declares error enums explicitly via `#[openapi(errors(...))]`
+#[openapi(
+    summary = "Poll runner pairing status",
+    errors(RunnerPairingError),
+    // Or single-type shorthand: `error = QuotaExceededError`
+)]
+pub async fn poll() -> laravel::Result<Json<PollStatus>> {
+    Err(RunnerPairingError::InvalidPollSecret.into())
+}
+
+// 3 & 4. Group-level and route-level `.errors::<E>()`
+pub fn routes(route: &mut Router) {
+    route
+        .prefix("/pairing")
+        .openapi()
+        .errors::<QuotaExceededError>()
+        .group(|route| {
+            route.post("/poll", poll);
+            route.post("/poll/concrete", poll_concrete);
+            route.post("/poll/custom", poll_custom).errors::<ServiceError>();
+        });
+}
+```
+
+- **Grouping & deduplication**: variants collected from the return type, enclosing groups, handler `#[openapi(errors(...))]`, and route `.errors::<E>()` are grouped by HTTP status code and deduplicated by `(status, error_type, detail)`. A status with one variant emits a singular `example` (e.g. `401` → `{ "type": "INVALID_POLL_SECRET", "title": "Unauthorized", "status": 401, "detail": "Invalid pairing poll secret." }`); a status with multiple distinct variants emits a bulleted Markdown `description` and named `examples` keyed by variant name (e.g. `410` → `Expired` and `AlreadyConsumed`).
+- **Precedence**: `OpenApiErrors` responses preserve headers/links already inferred on the same status (such as `Throttle`'s `429` `Retry-After` / `X-RateLimit-*` headers), and explicit `#[openapi(response(status = ..., ...))]` or route `.response(...)` overrides them.
+
+#### Customizing or opting out of Problem Details
+
+Override the default inferred error schema globally on `OpenApiConfig` — and optionally remove `ProblemJsonMiddleware` on a group or route with `.without_middleware::<ProblemJsonMiddleware>()` if you want Laravel's default runtime error rendering:
+
+```rust
+use laravel_rust_openapi_doc::{OpenApiConfig, ProblemJsonMiddleware};
+
+// Spec configuration options on `OpenApiConfig`:
+config.section_mut::<OpenApiConfig>().laravel_json_errors(); // `{ "message": "..." }` (`application/json`)
+// config.section_mut::<OpenApiConfig>().problem_json_errors(); // RFC 9457 `application/problem+json` (default)
+// config.section_mut::<OpenApiConfig>().error_response::<MyError>("application/problem+json");
+// config.section_mut::<OpenApiConfig>().error_response_json::<MyError>();
+// config.section_mut::<OpenApiConfig>().empty_error_responses();
+
+// Opt out of runtime `ProblemJsonMiddleware` on a specific OpenAPI group or route:
+route
+    .openapi()
+    .without_middleware::<ProblemJsonMiddleware>()
+    .group(|route| {
+        route.get("/legacy", legacy::show);
+    });
+```
+
+### 6. Per-Group & Per-Route Security
 
 OpenAPI declares all security schemes once under `components.securitySchemes`, while each group or route gets its own `security` array.
 
@@ -356,7 +495,7 @@ route.openapi().public().group(|route| { ... });
 
 **Precedence** (highest to lowest): route/group `.public()` / `.security(...)` → handler `#[openapi(public / security(...))]` → matched `guard_security` / `middleware_security` rules → `default_auth_security` (triggered only by `Authenticated<U>`, `Authenticate`, or `Authenticate::via::<G>()`, never by guest-only middleware like `RedirectIfAuthenticated`).
 
-### 6. Servers, Server Variables & Domain Routing
+### 7. Servers, Server Variables & Domain Routing
 
 OpenAPI 3.1.0 `servers` and `ServerVariable` (`enum`, `default`, `description`) are supported at the document root (`OpenApiSpec.servers`), path level (`PathItem.servers`), and operation level (`OperationSpec.servers`).
 
@@ -411,7 +550,7 @@ route
     });
 ```
 
-### 7. Webhooks & Callbacks (OpenAPI 3.1.0)
+### 8. Webhooks & Callbacks (OpenAPI 3.1.0)
 
 `laravel-rust-openapi-doc` models OpenAPI 3.1.0 top-level `webhooks`, operation-level `callbacks` (`CallbackSpec`), and reusable `components.callbacks` / `components.pathItems` — automatically registering every referenced `OpenApiSchema` payload and response DTO into `components.schemas`.
 
@@ -525,7 +664,7 @@ route.openapi().group(|route| {
 });
 ```
 
-### 8. Multipart & Form Encoding (OpenAPI 3.1.0)
+### 9. Multipart & Form Encoding (OpenAPI 3.1.0)
 
 `MediaTypeSpec` supports OpenAPI 3.1.0's `encoding` map (`EncodingSpec`: `contentType`, `headers`, `style` via `EncodingStyle`, `explode`, and `allowReserved`) for `multipart/*` and `application/x-www-form-urlencoded` request bodies (`application/json` bodies always omit `encoding`).
 
@@ -582,7 +721,7 @@ route.openapi().group(|route| {
 
 - **Typed `spec.rs` builders**: build encoded request bodies programmatically with `RequestBodySpec::multipart(schema)`, `RequestBodySpec::form_urlencoded(schema)`, `RequestBodySpec::from_media(...)`, `MediaTypeSpec::new(schema).encoding(...)`, `EncodingSpec`, `EncodingStyle`, and `HeaderSpec::new(schema).description(...)`.
 
-### 9. Parameter Serialization, `content`, Ad-Hoc Parameters & Non-JSON Responses
+### 10. Parameter Serialization, `content`, Ad-Hoc Parameters & Non-JSON Responses
 
 `ParameterSpec` supports the full OpenAPI 3.1.0 Parameter Object: `style` (`ParameterStyle`: `Matrix`, `Label`, `Form`, `Simple`, `SpaceDelimited`, `PipeDelimited`, `DeepObject`), `explode`, `allowReserved`, `allowEmptyValue`, `content` (mutually exclusive alternative to `schema`, e.g. for JSON-encoded query parameters), `example`, and named `examples` (`ExampleSpec`: inline `value`, `externalValue`, or `$ref` via `ExampleSpec::component(...)`).
 
@@ -685,7 +824,7 @@ route
     });
 ```
 
-### 10. Examples (`ExampleSpec`, `components.examples`) & Request Body Metadata
+### 11. Examples (`ExampleSpec`, `components.examples`) & Request Body Metadata
 
 `laravel-rust-openapi-doc` supports OpenAPI 3.1.0 **Example Objects** (`ExampleSpec`: `summary`, `description`, inline `value`, `externalValue`, or `$ref`), named `examples` maps on `MediaTypeSpec`, `ParameterSpec`, `HeaderSpec`, and `Components` (`components.examples`), plus macro and fluent builder APIs for `RequestBodySpec.description`, `RequestBodySpec.required`, and request/response `MediaTypeSpec.example` / `examples` (enforcing OpenAPI 3.1.0 mutual exclusivity between singular `example` and named `examples`).
 
@@ -773,7 +912,9 @@ route.openapi().group(|route| {
             "422",
             "missing_name",
             ExampleSpec::new(json!({
-                "message": "The name field is required.",
+                "title": "Unprocessable Entity",
+                "status": 422,
+                "detail": "The name field is required.",
                 "errors": { "name": ["The name field is required."] }
             }))
             .summary("Validation failure"),
@@ -789,7 +930,7 @@ route.openapi().group(|route| {
 });
 ```
 
-### 11. Reusable Components, `$ref` Objects, Links, Rich Headers, `externalDocs` & `x-*` Extensions
+### 12. Reusable Components, `$ref` Objects, Links, Rich Headers, `externalDocs` & `x-*` Extensions
 
 `laravel-rust-openapi-doc` implements the full OpenAPI 3.1.0 document model:
 
@@ -870,7 +1011,7 @@ config
 pub async fn store_order() -> Created<OrderDto> { ... }
 ```
 
-### 12. Scalar UI & Custom Routes
+### 13. Scalar UI & Custom Routes
 
 Configure the Scalar UI route, schema path, appearance (`ScalarConfig`), and middleware directly in `OpenApiConfig`:
 
@@ -902,7 +1043,7 @@ route.prefix("/admin").middleware(Authenticate).group(|route| {
 });
 ```
 
-### 13. Export via CLI
+### 14. Export via CLI
 
 ```bash
 # Write openapi.json
