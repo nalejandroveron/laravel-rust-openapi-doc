@@ -1467,63 +1467,6 @@ async fn supports_builtin_extractors_and_responses() {
     );
 }
 
-#[cfg(feature = "inertia")]
-#[tokio::test]
-async fn supports_inertia_extractors_and_page_response() {
-    use laravel::inertia::{self, Inertia, Page};
-
-    async fn dashboard(_inertia: Inertia) -> Page {
-        inertia::render("Dashboard", ())
-    }
-
-    async fn hybrid_status(_inertia: Option<Inertia>) -> Json<RunnerDto> {
-        Json(RunnerDto {
-            id: Uuid::nil(),
-            name: "inertia-runner".into(),
-            token_hash: String::new(),
-            last_seen_at: None,
-            created_at: Timestamp::now(),
-        })
-    }
-
-    let app = Application::configure()
-        .with_providers(|p| {
-            p.add(LaravelRustOpenApiProvider);
-        })
-        .with_config(|config, _| {
-            config.section_mut::<OpenApiConfig>().title("Inertia API");
-        })
-        .with_routing(|r, _| {
-            r.web(|route| {
-                route.openapi().group(|route| {
-                    route.get("/dashboard", dashboard);
-                    route.get("/hybrid-status", hybrid_status);
-                });
-            });
-        })
-        .with_openapi()
-        .create();
-
-    let spec = openapi_spec(&app).await.to_value().unwrap();
-
-    let page_resp = &spec["paths"]["/dashboard"]["get"]["responses"]["200"];
-    assert_eq!(page_resp["description"], "Inertia page");
-    assert_eq!(
-        page_resp["content"]["text/html"]["schema"]["type"],
-        "string"
-    );
-    assert_eq!(
-        page_resp["content"]["application/json"]["schema"]["type"],
-        "object"
-    );
-
-    let hybrid = &spec["paths"]["/hybrid-status"]["get"]["responses"]["200"];
-    assert_eq!(
-        hybrid["content"]["application/json"]["schema"]["$ref"],
-        "#/components/schemas/RunnerDto"
-    );
-}
-
 #[tokio::test]
 async fn supports_stateless_guard_chains_session_fallback_and_optional_auth() {
     use laravel::auth::AuthenticateVia;

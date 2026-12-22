@@ -18,11 +18,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
-[features]
-default = []
-# Enable OpenAPI introspection for `laravel::inertia::Inertia`, `Option<Inertia>`, and `Page`.
-inertia = ["laravel/inertia"]
-
 [dependencies]
 indexmap = { version = "2", features = ["serde"] }
 inventory = "0.3"

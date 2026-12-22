@@ -60,15 +60,6 @@
 //! optional `#[error_type("...")]`, `#[openapi(skip)]`, `#[openapi(flatten)]`, or
 //! `#[openapi(body = ...)]`) to document domain errors automatically from concrete
 //! `Result<T, MyError>` return types or via `#[openapi(errors(MyError))]` / `.errors::<MyError>()`.
-//!
-//! # Cargo Features
-//!
-//! By default this crate depends on `laravel-rust` with `default-features = false` so API-only
-//! applications do not pull in Inertia or MiniJinja.
-//!
-//! - `inertia`: enables `laravel-rust`'s `inertia` feature and implements [`OpenApiInput`] for
-//!   `laravel::inertia::Inertia` / `Option<Inertia>` and [`OpenApiOutput`] for
-//!   `laravel::inertia::Page`.
 
 pub mod builder;
 pub mod config;

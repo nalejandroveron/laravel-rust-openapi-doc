@@ -15,8 +15,6 @@ use laravel::http::{
     Created, Download, File, HeaderMap, Json, JsonStream, NoContent, Query, QueryInput, Redirect,
     Request, RequestId, Response, StatusCode, Streamed, sse::EventStream,
 };
-#[cfg(feature = "inertia")]
-use laravel::inertia::{Inertia, Page};
 use laravel::routing::{Bound, Params, RouteModel};
 use laravel::session::Session;
 use laravel::storage::FileResponse;
@@ -202,9 +200,8 @@ impl OperationDraft {
 /// Built-in implementations cover `Valid<T>`, `ValidRequest<T>`, `Json<T>`, `Form<T>`, `Query<T>`,
 /// `Params<T>`, `Bound<M>`, `Authenticated<U>`, `Option<Authenticated<U>>`, `Auth<U>`,
 /// `EmailVerification<U>`, `Passwords<U>`, `Inject<T>`, `Section<T>`, `RequestId`, `Session`,
-/// `Request`, and (with the `inertia` feature) `Inertia` / `Option<Inertia>`. Structs marked
-/// `#[model]` (or `#[openapi(model)]`) with `#[derive(OpenApiSchema)]` also implement this trait
-/// automatically for direct model route binding (`post: Post`).
+/// and `Request`. Structs marked `#[model]` (or `#[openapi(model)]`) with `#[derive(OpenApiSchema)]`
+/// also implement this trait automatically for direct model route binding (`post: Post`).
 ///
 /// Implement this trait on custom extractors so handlers taking them work seamlessly inside
 /// `route.openapi().group(...)`.
@@ -325,16 +322,6 @@ impl<U: Authenticatable> OpenApiInput for Passwords<U> {
     fn describe(_op: &mut OperationDraft, _registry: &mut SchemaRegistry) {}
 }
 
-#[cfg(feature = "inertia")]
-impl OpenApiInput for Inertia {
-    fn describe(_op: &mut OperationDraft, _registry: &mut SchemaRegistry) {}
-}
-
-#[cfg(feature = "inertia")]
-impl OpenApiInput for Option<Inertia> {
-    fn describe(_op: &mut OperationDraft, _registry: &mut SchemaRegistry) {}
-}
-
 impl<T: ?Sized> OpenApiInput for Inject<T> {
     fn describe(_op: &mut OperationDraft, _registry: &mut SchemaRegistry) {}
 }
@@ -360,10 +347,9 @@ impl OpenApiInput for Request {
 /// Built-in implementations cover `Json<T>`, `Created<T>`, `NoContent`, `()`, `Result<T, E>`,
 /// `String`, `&'static str`, `Html`, `View`, `EventStream`, `JsonStream`, `Redirect`, `File`,
 /// `FileResponse`, `Download`, `Streamed`, `Response`, `StatusCode`, `HeaderMap`, `[(K, V); N]`,
-/// `(StatusCode, T)`, header/status tuple combinations (`([(K, V); N], T)`,
+/// `(StatusCode, T)`, and header/status tuple combinations (`([(K, V); N], T)`,
 /// `(StatusCode, [(K, V); N], T)`, `(HeaderMap, T)`, `(StatusCode, HeaderMap, T)`,
-/// `(AppendHeaders<I>, T)`, `(StatusCode, AppendHeaders<I>, T)`), and (with the `inertia` feature)
-/// `laravel::inertia::Page`.
+/// `(AppendHeaders<I>, T)`, `(StatusCode, AppendHeaders<I>, T)`).
 #[diagnostic::on_unimplemented(
     message = "response type `{Self}` does not implement `OpenApiOutput`",
     label = "cannot document return type `{Self}`",
@@ -437,19 +423,6 @@ impl OpenApiOutput for View {
             "200",
             ResponseSpec::media("HTML view", "text/html", json!({ "type": "string" })),
         );
-    }
-}
-
-#[cfg(feature = "inertia")]
-impl OpenApiOutput for Page {
-    fn describe(op: &mut OperationDraft, _registry: &mut SchemaRegistry) {
-        let mut response =
-            ResponseSpec::media("Inertia page", "text/html", json!({ "type": "string" }));
-        response.content.insert(
-            "application/json".to_owned(),
-            MediaTypeSpec::new(json!({ "type": "object" })),
-        );
-        op.response("200", response);
     }
 }
 

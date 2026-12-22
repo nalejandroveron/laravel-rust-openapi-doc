@@ -17,14 +17,7 @@ Add `laravel-rust-openapi-doc` to your `Cargo.toml` (requires Rust 1.99+ and `la
 laravel-rust-openapi-doc = "0.2.0"
 ```
 
-Depends on `laravel-rust` with `default-features = false` so API-only apps don't pull in Inertia or MiniJinja. If your routes use `laravel::inertia::Inertia` or `Page`, enable the optional `inertia` feature:
-
-```toml
-[dependencies]
-laravel-rust-openapi-doc = { version = "0.2.0", features = ["inertia"] }
-```
-
-Database and model relation schemas (`MorphType`, `MorphKey`, `CursorPaginator`, `Joined`, `HasOne`, `HasMany`, `BelongsTo`, `BelongsToMany`, etc.) activate automatically whenever your app enables a `laravel-rust` database feature.
+Depends on `laravel-rust` with `default-features = false` to keep API applications lean. Database and model relation schemas (`MorphType`, `MorphKey`, `CursorPaginator`, `Joined`, `HasOne`, `HasMany`, `BelongsTo`, `BelongsToMany`, etc.) activate automatically whenever your app enables a `laravel-rust` database feature.
 
 ## Quick Start
 

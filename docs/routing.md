@@ -76,7 +76,6 @@ Without any extra attributes, `laravel-rust-openapi-doc` derives paths, paramete
 | `File`, `Download`, `FileResponse`, `Streamed` | `200` binary (`contentMediaType: "application/octet-stream"`) |
 | `EventStream`, `JsonStream` | `200` streaming media type |
 | `Redirect` | `302` redirect |
-| `Page` (`inertia` feature) | `200` Inertia page |
 | `(StatusCode, T)`, `(HeaderMap, T)`, `([(K, V); N], T)`, `(AppendHeaders<I>, T)`, and combinations | Inferred status code + response headers + body `T` |
 | `Paginator<T>` / `SimplePaginator<T>` | Adds optional `?page` query parameter (deduplicated with `Query<T>`) |
 | `CursorPaginator<T>` | Adds optional `?cursor` query parameter (deduplicated with `Query<T>`) |
@@ -92,7 +91,7 @@ Without any extra attributes, `laravel-rust-openapi-doc` derives paths, paramete
 | `Params<T>` / `Bound<M>` / direct `#[model]` (`post: Post`) | Typed path parameters (`404`); resolves custom `{param:column}` keys from model fields and moves `.domain(...)` variables into operation `servers` |
 | `Authenticated<U>` | Security requirement + `401` |
 | `Option<Authenticated<U>>` | Optional auth (does not force `401` or mandatory security) |
-| `Auth<U>`, `EmailVerification<U>`, `Passwords<U>`, `Inject<T>`, `Section<T>`, `RequestId`, `Session`, `Request`, `Inertia` / `Option<Inertia>` | Ignored for OpenAPI documentation |
+| `Auth<U>`, `EmailVerification<U>`, `Passwords<U>`, `Inject<T>`, `Section<T>`, `RequestId`, `Session`, `Request` | Ignored for OpenAPI documentation |
 
 ### Middleware & Precognition
 
