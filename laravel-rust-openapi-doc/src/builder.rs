@@ -1232,7 +1232,19 @@ fn server_variable_from_schema(
 
     let enum_values: Vec<String> = lookup_schema_field(unwrapped, target, "enum")
         .and_then(Value::as_array)
-        .map_or_default(|arr| arr.iter().filter_map(json_scalar_to_string).collect());
+        .map_or_else(
+            || {
+                lookup_schema_field(unwrapped, target, "oneOf")
+                    .and_then(Value::as_array)
+                    .map_or_default(|branches| {
+                        branches
+                            .iter()
+                            .filter_map(|b| b.get("const").and_then(json_scalar_to_string))
+                            .collect()
+                    })
+            },
+            |arr| arr.iter().filter_map(json_scalar_to_string).collect(),
+        );
 
     let schema_default =
         lookup_schema_field(unwrapped, target, "default").and_then(json_scalar_to_string);

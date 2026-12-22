@@ -421,7 +421,8 @@ fn expand_struct(
             let fa = FieldAttrs::parse(&inner.attrs)?;
             let doc = doc_comment
                 .map(str::to_owned)
-                .or_else(|| fa.openapi_description.clone());
+                .or_else(|| fa.openapi_description.clone())
+                .or_else(|| extract_doc_comment(&inner.attrs));
             let constraints = build_constraints_expr(&fa, doc.as_deref());
             let container_extra = build_container_constraints_expr(container, None, false);
 
@@ -461,8 +462,24 @@ fn expand_struct(
             })
         }
         Fields::Unnamed(unnamed) => {
-            let tys: Vec<&Type> = unnamed.unnamed.iter().map(|f| &f.ty).collect();
-            let len = tys.len();
+            let mut item_exprs = Vec::new();
+            for field in &unnamed.unnamed {
+                let ty = &field.ty;
+                let fa = FieldAttrs::parse(&field.attrs)?;
+                let field_doc = fa
+                    .openapi_description
+                    .clone()
+                    .or_else(|| extract_doc_comment(&field.attrs));
+                let constraints = build_constraints_expr(&fa, field_doc.as_deref());
+                item_exprs.push(quote! {
+                    {
+                        let __item = <#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry);
+                        let __constraints = #constraints;
+                        __constraints.apply(__item)
+                    }
+                });
+            }
+            let len = item_exprs.len();
             let container_extra = build_container_constraints_expr(container, doc_comment, false);
             Ok(quote! {
                 impl #impl_generics ::laravel_rust_openapi_doc::OpenApiSchema for #ident #ty_generics #where_clause {
@@ -472,11 +489,10 @@ fn expand_struct(
                     fn schema(
                         registry: &mut ::laravel_rust_openapi_doc::SchemaRegistry,
                     ) -> ::laravel_rust_openapi_doc::__private::serde_json::Value {
+                        let __prefix_items = ::std::vec![#(#item_exprs),*];
                         let __schema = ::laravel_rust_openapi_doc::__private::serde_json::json!({
                             "type": "array",
-                            "prefixItems": [
-                                #(<#tys as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry)),*
-                            ],
+                            "prefixItems": __prefix_items,
                             "minItems": #len,
                             "maxItems": #len
                         });
@@ -534,16 +550,87 @@ fn expand_enum(
     let container_extra = build_container_constraints_expr(container, doc_comment, false);
 
     if all_unit && !container.serde_untagged && container.serde_tag.is_none() {
-        let wire_names: Vec<String> = active_variants
+        let variant_entries: Vec<(String, Option<String>, bool)> = active_variants
             .iter()
             .map(|(v, va)| {
-                va.serde_rename.clone().unwrap_or_else(|| {
+                let wire_name = va.serde_rename.clone().unwrap_or_else(|| {
                     container
                         .serde_rename_all
                         .apply_variant(&v.ident.to_string())
-                })
+                });
+                let variant_doc = va
+                    .openapi_description
+                    .clone()
+                    .or_else(|| extract_doc_comment(&v.attrs));
+                (wire_name, variant_doc, va.openapi_deprecated)
             })
             .collect();
+
+        let has_variant_meta = variant_entries
+            .iter()
+            .any(|(_, doc, dep)| doc.is_some() || *dep);
+
+        if has_variant_meta {
+            let branches: Vec<TokenStream> = variant_entries
+                .into_iter()
+                .map(|(wire_name, variant_doc, deprecated)| {
+                    let insert_desc = variant_doc.map(|desc| {
+                        quote! {
+                            __branch.insert(
+                                ::std::string::String::from("description"),
+                                ::laravel_rust_openapi_doc::__private::serde_json::Value::String(::std::string::String::from(#desc)),
+                            );
+                        }
+                    });
+                    let insert_dep = deprecated.then(|| {
+                        quote! {
+                            __branch.insert(
+                                ::std::string::String::from("deprecated"),
+                                ::laravel_rust_openapi_doc::__private::serde_json::Value::Bool(true),
+                            );
+                        }
+                    });
+                    quote! {
+                        {
+                            let mut __branch = ::laravel_rust_openapi_doc::__private::serde_json::Map::new();
+                            __branch.insert(
+                                ::std::string::String::from("type"),
+                                ::laravel_rust_openapi_doc::__private::serde_json::Value::String(::std::string::String::from("string")),
+                            );
+                            __branch.insert(
+                                ::std::string::String::from("const"),
+                                ::laravel_rust_openapi_doc::__private::serde_json::Value::String(::std::string::String::from(#wire_name)),
+                            );
+                            #insert_desc
+                            #insert_dep
+                            ::laravel_rust_openapi_doc::__private::serde_json::Value::Object(__branch)
+                        }
+                    }
+                })
+                .collect();
+
+            return Ok(quote! {
+                impl #impl_generics ::laravel_rust_openapi_doc::OpenApiSchema for #ident #ty_generics #where_clause {
+                    #schema_name_fn
+
+                    fn schema(
+                        registry: &mut ::laravel_rust_openapi_doc::SchemaRegistry,
+                    ) -> ::laravel_rust_openapi_doc::__private::serde_json::Value {
+                        let _ = registry;
+                        let mut __root = ::laravel_rust_openapi_doc::__private::serde_json::Map::new();
+                        __root.insert(
+                            ::std::string::String::from("oneOf"),
+                            ::laravel_rust_openapi_doc::__private::serde_json::Value::Array(::std::vec![#(#branches),*]),
+                        );
+                        let __schema = ::laravel_rust_openapi_doc::__private::serde_json::Value::Object(__root);
+                        let __container_constraints = #container_extra;
+                        __container_constraints.apply(__schema)
+                    }
+                }
+            });
+        }
+
+        let wire_names: Vec<String> = variant_entries.into_iter().map(|(w, _, _)| w).collect();
 
         return Ok(quote! {
             impl #impl_generics ::laravel_rust_openapi_doc::OpenApiSchema for #ident #ty_generics #where_clause {
@@ -589,21 +676,51 @@ fn expand_enum(
         let payload_expr = match &variant.fields {
             Fields::Unit => None,
             Fields::Unnamed(u) if u.unnamed.len() == 1 => {
-                let ty = &u.unnamed[0].ty;
-                Some(
-                    quote!(<#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry)),
-                )
+                let inner = &u.unnamed[0];
+                let ty = &inner.ty;
+                let fa = FieldAttrs::parse(&inner.attrs)?;
+                let field_doc = fa
+                    .openapi_description
+                    .clone()
+                    .or_else(|| extract_doc_comment(&inner.attrs));
+                let constraints = build_constraints_expr(&fa, field_doc.as_deref());
+                Some(quote! {
+                    {
+                        let __inner = <#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry);
+                        let __constraints = #constraints;
+                        __constraints.apply(__inner)
+                    }
+                })
             }
             Fields::Unnamed(u) => {
-                let tys: Vec<&Type> = u.unnamed.iter().map(|f| &f.ty).collect();
-                let len = tys.len();
+                let mut item_exprs = Vec::new();
+                for f in &u.unnamed {
+                    let ty = &f.ty;
+                    let fa = FieldAttrs::parse(&f.attrs)?;
+                    let field_doc = fa
+                        .openapi_description
+                        .clone()
+                        .or_else(|| extract_doc_comment(&f.attrs));
+                    let constraints = build_constraints_expr(&fa, field_doc.as_deref());
+                    item_exprs.push(quote! {
+                        {
+                            let __item = <#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry);
+                            let __constraints = #constraints;
+                            __constraints.apply(__item)
+                        }
+                    });
+                }
+                let len = item_exprs.len();
                 Some(quote! {
-                    ::laravel_rust_openapi_doc::__private::serde_json::json!({
-                        "type": "array",
-                        "prefixItems": [#(<#tys as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry)),*],
-                        "minItems": #len,
-                        "maxItems": #len
-                    })
+                    {
+                        let __prefix_items = ::std::vec![#(#item_exprs),*];
+                        ::laravel_rust_openapi_doc::__private::serde_json::json!({
+                            "type": "array",
+                            "prefixItems": __prefix_items,
+                            "minItems": #len,
+                            "maxItems": #len
+                        })
+                    }
                 })
             }
             Fields::Named(named) => {
@@ -619,16 +736,27 @@ fn expand_enum(
                         .clone()
                         .unwrap_or_else(|| f_ident.to_string());
                     let fty = &f.ty;
-                    let req = if fa.serde_default || fa.has_default_attr {
+                    let field_doc = fa
+                        .openapi_description
+                        .clone()
+                        .or_else(|| extract_doc_comment(&f.attrs));
+                    let constraints = build_constraints_expr(&fa, field_doc.as_deref());
+                    let req = if let Some(explicit) = fa.openapi_required {
+                        quote!(#explicit)
+                    } else if fa.serde_default || fa.has_default_attr {
                         quote!(false)
                     } else {
                         quote!(!<#fty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_OPTIONAL_FIELD)
                     };
                     entries.push(quote! {
-                        __vprops.insert(
-                            ::std::string::String::from(#fname),
-                            <#fty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry),
-                        );
+                        {
+                            let __fschema = <#fty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry);
+                            let __fconstraints = #constraints;
+                            __vprops.insert(
+                                ::std::string::String::from(#fname),
+                                __fconstraints.apply(__fschema),
+                            );
+                        }
                         if #req {
                             __vreq.push(::std::string::String::from(#fname));
                         }
@@ -773,6 +901,41 @@ fn expand_enum(
             quote! {
                 ::laravel_rust_openapi_doc::__private::serde_json::json!({ "const": #wire_name })
             }
+        };
+
+        let variant_doc = va
+            .openapi_description
+            .clone()
+            .or_else(|| extract_doc_comment(&variant.attrs));
+        let variant_schema = if variant_doc.is_some() || va.openapi_deprecated {
+            let insert_desc = variant_doc.map(|desc| {
+                quote! {
+                    __obj.insert(
+                        ::std::string::String::from("description"),
+                        ::laravel_rust_openapi_doc::__private::serde_json::Value::String(::std::string::String::from(#desc)),
+                    );
+                }
+            });
+            let insert_dep = va.openapi_deprecated.then(|| {
+                quote! {
+                    __obj.insert(
+                        ::std::string::String::from("deprecated"),
+                        ::laravel_rust_openapi_doc::__private::serde_json::Value::Bool(true),
+                    );
+                }
+            });
+            quote! {
+                {
+                    let mut __vschema = #variant_schema;
+                    if let ::core::option::Option::Some(__obj) = __vschema.as_object_mut() {
+                        #insert_desc
+                        #insert_dep
+                    }
+                    __vschema
+                }
+            }
+        } else {
+            variant_schema
         };
 
         variant_schemas.push(variant_schema);
@@ -1632,5 +1795,53 @@ mod tests {
         assert!(base64_tokens.contains("content_encoding"));
         assert!(base64_tokens.contains("\"base64\""));
         assert!(!base64_tokens.contains("\"byte\""));
+    }
+
+    #[test]
+    fn expands_doc_comments_on_newtypes_enum_variants_and_variant_fields() {
+        let newtype: syn::DeriveInput = parse_quote! {
+            struct RunnerId(
+                /// Unique runner identifier.
+                String,
+            );
+        };
+        let newtype_tokens = expand(&newtype).expect("expand newtype").to_string();
+        assert!(newtype_tokens.contains("Unique runner identifier."));
+
+        let unit_enum: syn::DeriveInput = parse_quote! {
+            #[serde(rename_all = "snake_case")]
+            enum RunnerState {
+                /// Ready to accept jobs.
+                Active,
+                #[openapi(description = "Temporarily paused.", deprecated)]
+                Paused,
+                Offline,
+            }
+        };
+        let unit_tokens = expand(&unit_enum)
+            .expect("expand documented unit enum")
+            .to_string();
+        assert!(unit_tokens.contains("\"oneOf\""));
+        assert!(unit_tokens.contains("Ready to accept jobs."));
+        assert!(unit_tokens.contains("Temporarily paused."));
+        assert!(unit_tokens.contains("\"deprecated\""));
+
+        let tagged_enum: syn::DeriveInput = parse_quote! {
+            #[serde(tag = "type", rename_all = "snake_case")]
+            enum RunnerEvent {
+                /// Fired when a runner registers.
+                Registered {
+                    /// Registered runner name.
+                    #[openapi(example = "prod-macbook")]
+                    name: String,
+                },
+            }
+        };
+        let tagged_tokens = expand(&tagged_enum)
+            .expect("expand documented tagged enum")
+            .to_string();
+        assert!(tagged_tokens.contains("Fired when a runner registers."));
+        assert!(tagged_tokens.contains("Registered runner name."));
+        assert!(tagged_tokens.contains("prod-macbook"));
     }
 }

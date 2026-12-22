@@ -6801,3 +6801,404 @@ async fn enforces_openapi_3_1_compliance_for_license_keywords_nullable_enums_and
         })
     );
 }
+
+#[tokio::test]
+async fn extracts_doc_comments_for_newtypes_tuple_fields_enum_variants_and_variant_fields() {
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    struct InnerDocId(
+        /// Unique identifier from inner field doc.
+        String,
+    );
+
+    /// Outer struct doc takes precedence.
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    struct OuterDocId(
+        /// Inner field doc should not override outer doc.
+        String,
+    );
+
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    struct GeoPoint(
+        /// Latitude in decimal degrees.
+        f64,
+        /// Longitude in decimal degrees.
+        f64,
+    );
+
+    /// Current runner lifecycle status.
+    #[allow(dead_code)]
+    #[derive(Serialize, Deserialize, OpenApiSchema)]
+    #[serde(rename_all = "snake_case")]
+    enum DocumentedStatus {
+        /// Online and accepting jobs.
+        Active,
+        /// Draining active jobs before shutdown.
+        #[openapi(deprecated)]
+        Draining,
+        #[openapi(description = "Explicitly overridden offline description.")]
+        Offline,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    #[openapi(inline)]
+    #[serde(rename_all = "snake_case")]
+    enum InlineDocumentedStatus {
+        /// Ready to run.
+        Ready,
+        Idle,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    #[serde(rename_all = "snake_case")]
+    enum UndocumentedStatus {
+        Pending,
+        Done,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    struct CardDetails {
+        /// Last four digits of the card.
+        last4: String,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum TaggedRunnerEvent {
+        /// Emitted when a runner comes online.
+        Connected {
+            /// Human-readable runner hostname.
+            #[openapi(example = "prod-macbook")]
+            hostname: String,
+            /// Optional runner tags.
+            tags: Option<Vec<String>>,
+        },
+        /// Emitted for card-backed billing updates.
+        Card(CardDetails),
+        /// Emitted on periodic health checks.
+        #[openapi(deprecated)]
+        Heartbeat,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
+    enum AdjacentEvent {
+        /// Metric reading.
+        Metric {
+            /// Metric name.
+            key: String,
+        },
+        /// Simple ping with no payload.
+        Ping,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    #[serde(rename_all = "snake_case")]
+    enum ExternalEvent {
+        /// Unit variant with doc comment.
+        Reset,
+        /// Tuple variant with documented coordinates.
+        Move(
+            /// X offset.
+            i32,
+            /// Y offset.
+            i32,
+        ),
+        /// Struct variant with documented field.
+        Renamed {
+            /// New display name.
+            name: String,
+        },
+    }
+
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    #[serde(untagged)]
+    enum UntaggedValue {
+        /// Plain text representation.
+        Text(String),
+        /// Empty null representation.
+        Empty,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Serialize, OpenApiSchema)]
+    struct DocCoverageEnvelope {
+        inner_id: InnerDocId,
+        outer_id: OuterDocId,
+        point: GeoPoint,
+        status: DocumentedStatus,
+        inline_nullable_status: Option<InlineDocumentedStatus>,
+        undocumented_status: UndocumentedStatus,
+        tagged: TaggedRunnerEvent,
+        adjacent: AdjacentEvent,
+        external: ExternalEvent,
+        untagged: UntaggedValue,
+    }
+
+    /// Deployment region subdomain.
+    #[allow(dead_code)]
+    #[derive(Deserialize, OpenApiSchema)]
+    #[serde(rename_all = "kebab-case")]
+    enum DeploymentRegion {
+        /// US East (Virginia).
+        UsEast,
+        /// EU West (Ireland).
+        EuWest,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Deserialize, OpenApiSchema)]
+    struct RegionDomainParams {
+        region: DeploymentRegion,
+    }
+
+    async fn show_doc_coverage() -> Json<DocCoverageEnvelope> {
+        unreachable!("schema introspection only")
+    }
+
+    async fn regional_status(Params(_p): Params<RegionDomainParams>) -> &'static str {
+        "ok"
+    }
+
+    let app = Application::configure()
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.openapi().group(|route| {
+                    route.get("/doc-coverage", show_doc_coverage);
+                });
+                route
+                    .domain("{region}.api.example.com")
+                    .openapi()
+                    .group(|route| {
+                        route.get("/region-status", regional_status);
+                    });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let spec = openapi_spec(&app).await.to_value().unwrap();
+    let schemas = &spec["components"]["schemas"];
+
+    // 1. Newtype inner field doc comment + outer doc precedence
+    assert_eq!(
+        schemas["InnerDocId"],
+        serde_json::json!({
+            "type": "string",
+            "description": "Unique identifier from inner field doc."
+        })
+    );
+    assert_eq!(
+        schemas["OuterDocId"],
+        serde_json::json!({
+            "type": "string",
+            "description": "Outer struct doc takes precedence."
+        })
+    );
+
+    // 2. Tuple struct element doc comments
+    assert_eq!(
+        schemas["GeoPoint"]["prefixItems"],
+        serde_json::json!([
+            { "type": "number", "format": "double", "description": "Latitude in decimal degrees." },
+            { "type": "number", "format": "double", "description": "Longitude in decimal degrees." }
+        ])
+    );
+
+    // 3. Documented unit enum emits OpenAPI 3.1 `oneOf` with `const` + `description`/`deprecated`,
+    //    while undocumented unit enums keep concise `"type": "string", "enum": [...]`
+    assert_eq!(
+        schemas["DocumentedStatus"],
+        serde_json::json!({
+            "description": "Current runner lifecycle status.",
+            "oneOf": [
+                {
+                    "type": "string",
+                    "const": "active",
+                    "description": "Online and accepting jobs."
+                },
+                {
+                    "type": "string",
+                    "const": "draining",
+                    "description": "Draining active jobs before shutdown.",
+                    "deprecated": true
+                },
+                {
+                    "type": "string",
+                    "const": "offline",
+                    "description": "Explicitly overridden offline description."
+                }
+            ]
+        })
+    );
+    assert_eq!(
+        schemas["UndocumentedStatus"],
+        serde_json::json!({
+            "type": "string",
+            "enum": ["pending", "done"]
+        })
+    );
+
+    // Nullable inline documented unit enum wraps `oneOf` cleanly inside `anyOf` with `null`
+    assert_eq!(
+        schemas["DocCoverageEnvelope"]["properties"]["inline_nullable_status"],
+        serde_json::json!({
+            "anyOf": [
+                {
+                    "oneOf": [
+                        { "type": "string", "const": "ready", "description": "Ready to run." },
+                        { "type": "string", "const": "idle" }
+                    ]
+                },
+                { "type": "null" }
+            ]
+        })
+    );
+
+    // 4. Internally tagged enum: variant descriptions, struct-variant field docs/attrs, and
+    //    discriminator mapping preserved
+    let tagged = &schemas["TaggedRunnerEvent"];
+    assert_eq!(
+        tagged["discriminator"],
+        serde_json::json!({
+            "propertyName": "type",
+            "mapping": {
+                "card": "#/components/schemas/CardDetails"
+            }
+        })
+    );
+    let tagged_branches = tagged["oneOf"].as_array().unwrap();
+    assert_eq!(
+        tagged_branches[0],
+        serde_json::json!({
+            "type": "object",
+            "description": "Emitted when a runner comes online.",
+            "properties": {
+                "type": { "const": "connected" },
+                "hostname": {
+                    "type": "string",
+                    "description": "Human-readable runner hostname.",
+                    "examples": ["prod-macbook"]
+                },
+                "tags": {
+                    "type": ["array", "null"],
+                    "items": { "type": "string" },
+                    "description": "Optional runner tags."
+                }
+            },
+            "required": ["type", "hostname"]
+        })
+    );
+    assert_eq!(
+        tagged_branches[1],
+        serde_json::json!({
+            "description": "Emitted for card-backed billing updates.",
+            "allOf": [
+                {
+                    "type": "object",
+                    "properties": { "type": { "const": "card" } },
+                    "required": ["type"]
+                },
+                { "$ref": "#/components/schemas/CardDetails" }
+            ]
+        })
+    );
+    assert_eq!(
+        tagged_branches[2],
+        serde_json::json!({
+            "type": "object",
+            "description": "Emitted on periodic health checks.",
+            "deprecated": true,
+            "properties": { "type": { "const": "heartbeat" } },
+            "required": ["type"]
+        })
+    );
+
+    // 5. Adjacently tagged enum: variant + struct-variant field docs
+    let adjacent_branches = schemas["AdjacentEvent"]["oneOf"].as_array().unwrap();
+    assert_eq!(adjacent_branches[0]["description"], "Metric reading.");
+    assert_eq!(
+        adjacent_branches[0]["properties"]["payload"]["properties"]["key"]["description"],
+        "Metric name."
+    );
+    assert_eq!(
+        adjacent_branches[1]["description"],
+        "Simple ping with no payload."
+    );
+
+    // 6. Externally tagged enum: unit, tuple, and struct variants + field docs
+    let external_branches = schemas["ExternalEvent"]["oneOf"].as_array().unwrap();
+    assert_eq!(
+        external_branches[0],
+        serde_json::json!({
+            "const": "reset",
+            "description": "Unit variant with doc comment."
+        })
+    );
+    assert_eq!(
+        external_branches[1],
+        serde_json::json!({
+            "type": "object",
+            "description": "Tuple variant with documented coordinates.",
+            "properties": {
+                "move": {
+                    "type": "array",
+                    "prefixItems": [
+                        { "type": "integer", "format": "int32", "description": "X offset." },
+                        { "type": "integer", "format": "int32", "description": "Y offset." }
+                    ],
+                    "minItems": 2,
+                    "maxItems": 2
+                }
+            },
+            "required": ["move"]
+        })
+    );
+    assert_eq!(
+        external_branches[2]["description"],
+        "Struct variant with documented field."
+    );
+    assert_eq!(
+        external_branches[2]["properties"]["renamed"]["properties"]["name"]["description"],
+        "New display name."
+    );
+
+    // 7. Untagged enum: variant docs
+    let untagged_branches = schemas["UntaggedValue"]["oneOf"].as_array().unwrap();
+    assert_eq!(
+        untagged_branches[0],
+        serde_json::json!({
+            "type": "string",
+            "description": "Plain text representation."
+        })
+    );
+    assert_eq!(
+        untagged_branches[1],
+        serde_json::json!({
+            "type": "null",
+            "description": "Empty null representation."
+        })
+    );
+
+    // 8. Documented unit enum still populates `.domain(...)` ServerVariable `enum` values
+    let region_var =
+        &spec["paths"]["/api/region-status"]["get"]["servers"][0]["variables"]["region"];
+    assert_eq!(
+        region_var["enum"],
+        serde_json::json!(["us-east", "eu-west"])
+    );
+    assert_eq!(region_var["default"], "us-east");
+    assert_eq!(region_var["description"], "Deployment region subdomain.");
+}

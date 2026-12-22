@@ -41,9 +41,10 @@ use syn::{DeriveInput, ItemFn, parse_macro_input};
 /// - Automatically implements `OpenApiInput` for `#[model]` structs (and structs marked with
 ///   `#[openapi(model)]`) so handlers can extract `post: Post` directly, and registers field
 ///   schemas so `{post:slug}` / `{post:uuid}` route-key overrides resolve to that field's schema.
-/// - Reads `///` doc comments into `description` and accepts `#[openapi(...)]` overrides on
-///   structs, enums (including `#[openapi(deprecated)]`), and fields (`example`/`examples` emit
-///   JSON Schema 2020-12 `examples`, `base64` emits `contentEncoding: "base64"`, and nullable
+/// - Reads `///` doc comments into `description` (on structs, enums, struct/newtype/tuple fields,
+///   enum variants, and enum struct-variant fields) and accepts `#[openapi(...)]` overrides on
+///   structs, enums, variants (`skip`, `description`, `deprecated`), and fields (`example`/`examples`
+///   emit JSON Schema 2020-12 `examples`, `base64` emits `contentEncoding: "base64"`, and nullable
 ///   `one_of(...)` fields include `null` in `enum`).
 #[proc_macro_derive(
     OpenApiSchema,

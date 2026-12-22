@@ -633,6 +633,8 @@ pub(crate) struct VariantAttrs {
     pub(crate) serde_skip: bool,
     pub(crate) serde_deny_unknown_fields: bool,
     pub(crate) openapi_skip: bool,
+    pub(crate) openapi_description: Option<String>,
+    pub(crate) openapi_deprecated: bool,
 }
 
 impl VariantAttrs {
@@ -657,6 +659,11 @@ impl VariantAttrs {
                 attr.parse_nested_meta(|meta| {
                     if meta.path.is_ident("skip") {
                         out.openapi_skip = true;
+                    } else if meta.path.is_ident("description") {
+                        let s: syn::LitStr = meta.value()?.parse()?;
+                        out.openapi_description = Some(s.value());
+                    } else if meta.path.is_ident("deprecated") {
+                        out.openapi_deprecated = true;
                     } else {
                         return Err(meta.error("unsupported `#[openapi(...)]` variant option"));
                     }
