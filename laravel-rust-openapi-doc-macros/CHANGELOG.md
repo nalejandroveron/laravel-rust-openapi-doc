@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/nalejandroveron/laravel-rust-openapi-doc/compare/laravel-rust-openapi-doc-macros-v0.1.2...laravel-rust-openapi-doc-macros-v0.2.0) - 2026-12-22
+
+### Added
+
+- [**breaking**] add OpenApiErrors derive and enable ProblemJson on OpenAPI endpoints
+
 ## [0.1.2](https://github.com/nalejandroveron/laravel-rust-openapi-doc/compare/laravel-rust-openapi-doc-macros-v0.1.1...laravel-rust-openapi-doc-macros-v0.1.2) - 2026-12-22
 
 ### Added
