@@ -166,7 +166,11 @@ pub fn discover_supported_locales(app: &AppConfig) -> Vec<String> {
             }
         }
     }
-    extra.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)));
+    extra.sort_by(|a, b| {
+        a.to_lowercase()
+            .cmp(&b.to_lowercase())
+            .then_with(|| a.cmp(b))
+    });
     locales.extend(extra);
     locales
 }
@@ -748,10 +752,7 @@ pub fn publish_openapi_translations(
 ) -> laravel::Result<PublishTranslationsOutcome> {
     let locale = validate_locale_code(locale).map_err(laravel::Error::msg)?;
     let file_name = existing_lang_file(&locale, lang_dir).map_err(|err| {
-        laravel::Error::msg(format!(
-            "failed to read `{}`: {err}",
-            lang_dir.display()
-        ))
+        laravel::Error::msg(format!("failed to read `{}`: {err}", lang_dir.display()))
     })?;
     let path = lang_dir.join(&file_name);
 
@@ -776,22 +777,18 @@ pub fn publish_openapi_translations(
         }
     }
     for key in keys {
-        translations.entry(key).or_insert_with(|| Value::String(String::new()));
+        translations
+            .entry(key)
+            .or_insert_with(|| Value::String(String::new()));
     }
     let added = translations.len() - before;
     let total = translations.len();
 
     std::fs::create_dir_all(lang_dir).map_err(|err| {
-        laravel::Error::msg(format!(
-            "failed to create `{}`: {err}",
-            lang_dir.display()
-        ))
+        laravel::Error::msg(format!("failed to create `{}`: {err}", lang_dir.display()))
     })?;
     let json_bytes = format_lang_json(translations).map_err(|err| {
-        laravel::Error::msg(format!(
-            "failed to serialize `{}`: {err}",
-            path.display()
-        ))
+        laravel::Error::msg(format!("failed to serialize `{}`: {err}", path.display()))
     })?;
     std::fs::write(&path, json_bytes).map_err(|err| {
         laravel::Error::msg(format!("failed to write `{}`: {err}", path.display()))

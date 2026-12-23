@@ -7736,8 +7736,8 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
         serde_json::json!(["en", "es", "pt-BR"])
     );
 
-    let content_lang_hdr =
-        &english_spec["paths"]["/api/poll"]["post"]["responses"]["200"]["headers"]["Content-Language"];
+    let content_lang_hdr = &english_spec["paths"]["/api/poll"]["post"]["responses"]["200"]["headers"]
+        ["Content-Language"];
     assert_eq!(
         content_lang_hdr["description"],
         "Language of the response payload."
@@ -7748,7 +7748,11 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
     );
 
     // Non-localized route does not get Accept-Language / Content-Language headers by default
-    assert!(english_spec["paths"]["/api/plain-ping"]["get"].get("parameters").is_none());
+    assert!(
+        english_spec["paths"]["/api/plain-ping"]["get"]
+            .get("parameters")
+            .is_none()
+    );
     assert!(
         english_spec["paths"]["/api/plain-ping"]["get"]["responses"]["200"]
             .get("headers")
@@ -7757,7 +7761,10 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
 
     // 2. Explicit locale spec (`openapi_spec_for_locale(&app, "es")`) translates prose & RFC 9457
     //    examples while leaving machine identifiers untouched
-    let spanish_spec = openapi_spec_for_locale(&app, "es").await.to_value().unwrap();
+    let spanish_spec = openapi_spec_for_locale(&app, "es")
+        .await
+        .to_value()
+        .unwrap();
     assert_eq!(spanish_spec["info"]["title"], "API Localizada");
     assert_eq!(spanish_spec["info"]["description"], "Descripción de la API");
 
@@ -7781,8 +7788,7 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
         "- `EXPIRED`: Este código de emparejamiento ha expirado.\n- Esta solicitud de emparejamiento ya fue consumida."
     );
     assert_eq!(
-        es_poll["responses"]["410"]["content"]["application/problem+json"]["examples"]["Expired"]
-            ["value"],
+        es_poll["responses"]["410"]["content"]["application/problem+json"]["examples"]["Expired"]["value"],
         serde_json::json!({
             "type": "EXPIRED",
             "title": "Ya no disponible",
@@ -7797,7 +7803,10 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
         sub_schema["description"],
         "Datos para crear una suscripción localizada."
     );
-    assert_eq!(sub_schema["properties"]["email"]["title"], "Correo electrónico");
+    assert_eq!(
+        sub_schema["properties"]["email"]["title"],
+        "Correo electrónico"
+    );
     assert_eq!(
         sub_schema["properties"]["email"]["description"],
         "Correo electrónico del suscriptor."
@@ -7828,10 +7837,7 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
 
     // 4. Runtime `ProblemJsonMiddleware` localizes `title` & non-validation `detail` while keeping
     //    `type` untranslated, and preserves Laravel's localized `422` validation errors
-    let spanish_err = app
-        .post("/api/poll")
-        .header("accept-language", "es")
-        .await;
+    let spanish_err = app.post("/api/poll").header("accept-language", "es").await;
     assert_eq!(spanish_err.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
         spanish_err.header("content-type"),
@@ -7868,12 +7874,18 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
         .json(serde_json::json!({ "email": "not-an-email" }))
         .await;
     assert_eq!(val_es.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(val_es.header("content-type"), Some("application/problem+json"));
+    assert_eq!(
+        val_es.header("content-type"),
+        Some("application/problem+json")
+    );
     assert_eq!(val_es.header("content-language"), Some("es"));
     let val_body = val_es.json();
     assert_eq!(val_body["title"], "Entidad no procesable");
     assert_eq!(val_body["status"], 422);
-    assert_eq!(val_body["errors"]["email"][0], "El campo Correo electrónico debe ser un correo electrónico válido.");
+    assert_eq!(
+        val_body["errors"]["email"][0],
+        "El campo Correo electrónico debe ser un correo electrónico válido."
+    );
 
     // 5. Live `/openapi.json` & `/docs` negotiate locale, return distinct ETags, and support `?locale=`
     let english_http = app.get("/openapi.json").await;
@@ -7989,9 +8001,12 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
         })
         .with_routing(|r, _| {
             r.api(|route| {
-                route.middleware(LocalizeMiddleware).openapi().group(|route| {
-                    route.get("/ping", unlocalized_ping);
-                });
+                route
+                    .middleware(LocalizeMiddleware)
+                    .openapi()
+                    .group(|route| {
+                        route.get("/ping", unlocalized_ping);
+                    });
             });
         })
         .with_openapi()
