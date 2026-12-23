@@ -1,16 +1,15 @@
 [workspace]
-resolver = "3"
 members = [
-    "laravel-rust-openapi-doc",
-    "laravel-rust-openapi-doc-macros",
+    "crates/laravel-rust-openapi-doc",
+    "crates/laravel-rust-openapi-doc-macros",
 ]
+resolver = "3"
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.99"
 version = "0.3.0"
 license = "MIT"
-readme = "README.md"
 repository = "https://github.com/nalejandroveron/laravel-rust-openapi-doc"
 documentation = "https://docs.rs/laravel-rust-openapi-doc"
 
