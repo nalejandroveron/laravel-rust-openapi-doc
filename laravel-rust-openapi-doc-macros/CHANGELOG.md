@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/nalejandroveron/laravel-rust-openapi-doc/compare/laravel-rust-openapi-doc-macros-v0.2.0...laravel-rust-openapi-doc-macros-v0.3.0) - 2026-12-23
+
+### Added
+
+- add laravel::lang localization support for specs, docs, errors, and CLI
+- [**breaking**] target laravel-rust 0.5
+- [**breaking**] remove inertia feature and Page support
+
+### Other
+
+- split README into index and concise docs guides
+- document OpenApiErrors derive and ProblemJson defaults
+
 ## [0.2.0](https://github.com/nalejandroveron/laravel-rust-openapi-doc/compare/laravel-rust-openapi-doc-macros-v0.1.2...laravel-rust-openapi-doc-macros-v0.2.0) - 2026-12-22
 
 ### Added
