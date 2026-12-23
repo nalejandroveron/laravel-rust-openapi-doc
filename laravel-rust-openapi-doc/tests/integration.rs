@@ -7574,3 +7574,511 @@ async fn supports_openapi_errors_derive_deduplication_and_runtime_problem_json()
         serde_json::json!({ "message": "Plain laravel error." })
     );
 }
+
+#[tokio::test]
+async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
+    use laravel::config::Env;
+    use laravel::errors::Status;
+    use laravel::testing::MakesConsoleRequests;
+    use laravel_rust_openapi_doc::{
+        LocalizeMiddleware, openapi_spec_for_locale, openapi_spec_unlocalized,
+    };
+
+    #[allow(dead_code)]
+    #[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+    enum LocalizedError {
+        #[error("Invalid pairing poll secret.")]
+        #[status(401)]
+        #[error_type("INVALID_POLL_SECRET")]
+        InvalidPollSecret,
+
+        #[error("This pairing code has expired.")]
+        #[status(410)]
+        #[error_type("EXPIRED")]
+        Expired,
+
+        #[error("This pairing request has already been consumed.")]
+        #[status(410)]
+        AlreadyConsumed,
+    }
+
+    /// Payload for creating a localized subscription.
+    #[laravel::input]
+    #[derive(OpenApiSchema)]
+    #[validate(anyone)]
+    struct SubscribeInput {
+        /// Subscriber email address.
+        #[validate(label = "Email address", required, email)]
+        email: String,
+    }
+
+    #[derive(Serialize, OpenApiSchema)]
+    struct GreetingResponse {
+        locale: String,
+        message: String,
+    }
+
+    async fn greet() -> Json<GreetingResponse> {
+        Json(GreetingResponse {
+            locale: laravel::lang::locale(),
+            message: laravel::lang::get!("Hello from API"),
+        })
+    }
+
+    #[openapi(
+        summary = "Poll pairing status",
+        description = "Check whether the pairing request succeeded.",
+        errors(LocalizedError)
+    )]
+    async fn poll_localized() -> laravel::Result<Json<GreetingResponse>> {
+        Err(LocalizedError::InvalidPollSecret.into())
+    }
+
+    #[openapi(summary = "Subscribe to updates")]
+    async fn subscribe(Valid(_input): Valid<SubscribeInput>) -> NoContent {
+        NoContent
+    }
+
+    async fn unlocalized_ping() -> &'static str {
+        "pong"
+    }
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let lang_dir = tmp.path().join("lang");
+    std::fs::create_dir_all(&lang_dir).expect("create lang dir");
+
+    std::fs::write(
+        lang_dir.join("es.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "Localized API": "API Localizada",
+            "API description": "Descripción de la API",
+            "API Reference": "Referencia de API",
+            "Hello from API": "Hola desde la API",
+            "Poll pairing status": "Consultar estado de emparejamiento",
+            "Check whether the pairing request succeeded.": "Comprueba si la solicitud de emparejamiento tuvo éxito.",
+            "Subscribe to updates": "Suscribirse a actualizaciones",
+            "Payload for creating a localized subscription.": "Datos para crear una suscripción localizada.",
+            "Email address": "Correo electrónico",
+            "Subscriber email address.": "Correo electrónico del suscriptor.",
+            "Preferred response language.": "Idioma preferido para la respuesta.",
+            "Language of the response payload.": "Idioma del cuerpo de la respuesta.",
+            "Unauthorized": "No autorizado",
+            "Gone": "Ya no disponible",
+            "Unprocessable Entity": "Entidad no procesable",
+            "Invalid pairing poll secret.": "Secreto de emparejamiento inválido.",
+            "This pairing code has expired.": "Este código de emparejamiento ha expirado.",
+            "This pairing request has already been consumed.": "Esta solicitud de emparejamiento ya fue consumida.",
+            "The given data was invalid.": "Los datos proporcionados no son válidos.",
+            "The :attribute field must be a valid email address.": "El campo :attribute debe ser un correo electrónico válido."
+        }))
+        .unwrap(),
+    )
+    .expect("write es.json");
+
+    std::fs::write(
+        lang_dir.join("pt_BR.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "Localized API": "API Localizada PT",
+            "API Reference": "Referência da API",
+            "Hello from API": "Olá da API",
+            "Poll pairing status": "Consultar status de pareamento"
+        }))
+        .unwrap(),
+    )
+    .expect("write pt_BR.json");
+
+    let env: Env = [("APP_LOCALE", "en")].into_iter().collect();
+    let base_path = tmp.path().to_path_buf();
+
+    let app = Application::configure()
+        .replace_env(env)
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_config(move |config, _| {
+            config.app.base_path = base_path.clone();
+            config
+                .section_mut::<OpenApiConfig>()
+                .title("Localized API")
+                .description("API description")
+                .scalar("/docs");
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                route.openapi().localized().group(|route| {
+                    route.get("/greet", greet).summary("Greet caller");
+                    route.post("/poll", poll_localized);
+                    route.post("/subscribe", subscribe);
+                });
+                route.openapi().group(|route| {
+                    route.get("/plain-ping", unlocalized_ping);
+                });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    // 1. Auto-enabled via APP_LOCALE=en in Env, and discovered locales (`en`, `es`, `pt-BR`)
+    let english_spec = openapi_spec(&app).await.to_value().unwrap();
+    assert_eq!(english_spec["info"]["title"], "Localized API");
+
+    let poll_params = english_spec["paths"]["/api/poll"]["post"]["parameters"]
+        .as_array()
+        .unwrap();
+    let accept_lang = poll_params
+        .iter()
+        .find(|p| p["name"] == "Accept-Language" && p["in"] == "header")
+        .expect("localized group should infer Accept-Language header parameter");
+    assert_eq!(accept_lang["description"], "Preferred response language.");
+    assert_eq!(accept_lang["schema"]["default"], "en");
+    assert_eq!(
+        accept_lang["schema"]["examples"],
+        serde_json::json!(["en", "es", "pt-BR"])
+    );
+
+    let content_lang_hdr =
+        &english_spec["paths"]["/api/poll"]["post"]["responses"]["200"]["headers"]["Content-Language"];
+    assert_eq!(
+        content_lang_hdr["description"],
+        "Language of the response payload."
+    );
+    assert_eq!(
+        content_lang_hdr["schema"]["enum"],
+        serde_json::json!(["en", "es", "pt-BR"])
+    );
+
+    // Non-localized route does not get Accept-Language / Content-Language headers by default
+    assert!(english_spec["paths"]["/api/plain-ping"]["get"].get("parameters").is_none());
+    assert!(
+        english_spec["paths"]["/api/plain-ping"]["get"]["responses"]["200"]
+            .get("headers")
+            .is_none()
+    );
+
+    // 2. Explicit locale spec (`openapi_spec_for_locale(&app, "es")`) translates prose & RFC 9457
+    //    examples while leaving machine identifiers untouched
+    let spanish_spec = openapi_spec_for_locale(&app, "es").await.to_value().unwrap();
+    assert_eq!(spanish_spec["info"]["title"], "API Localizada");
+    assert_eq!(spanish_spec["info"]["description"], "Descripción de la API");
+
+    let es_poll = &spanish_spec["paths"]["/api/poll"]["post"];
+    assert_eq!(es_poll["summary"], "Consultar estado de emparejamiento");
+    assert_eq!(
+        es_poll["description"],
+        "Comprueba si la solicitud de emparejamiento tuvo éxito."
+    );
+    assert_eq!(
+        es_poll["responses"]["401"]["content"]["application/problem+json"]["example"],
+        serde_json::json!({
+            "type": "INVALID_POLL_SECRET",
+            "title": "No autorizado",
+            "status": 401,
+            "detail": "Secreto de emparejamiento inválido."
+        })
+    );
+    assert_eq!(
+        es_poll["responses"]["410"]["description"],
+        "- `EXPIRED`: Este código de emparejamiento ha expirado.\n- Esta solicitud de emparejamiento ya fue consumida."
+    );
+    assert_eq!(
+        es_poll["responses"]["410"]["content"]["application/problem+json"]["examples"]["Expired"]
+            ["value"],
+        serde_json::json!({
+            "type": "EXPIRED",
+            "title": "Ya no disponible",
+            "status": 410,
+            "detail": "Este código de emparejamiento ha expirado."
+        })
+    );
+
+    // Schema `title` (from `#[validate(label = "Email address")]`) and `description` translate
+    let sub_schema = &spanish_spec["components"]["schemas"]["SubscribeInput"];
+    assert_eq!(
+        sub_schema["description"],
+        "Datos para crear una suscripción localizada."
+    );
+    assert_eq!(sub_schema["properties"]["email"]["title"], "Correo electrónico");
+    assert_eq!(
+        sub_schema["properties"]["email"]["description"],
+        "Correo electrónico del suscriptor."
+    );
+    // Wire property names stay untouched
+    assert!(sub_schema["properties"].get("email").is_some());
+
+    // 3. Runtime `LocalizeMiddleware` negotiates Accept-Language and sets Content-Language + Vary
+    let res = app
+        .get("/api/greet")
+        .header("accept-language", "es-MX,es;q=0.9,en;q=0.8")
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.header("content-language"), Some("es"));
+    assert_eq!(res.header("vary"), Some("Accept-Language"));
+    assert_eq!(
+        res.json(),
+        serde_json::json!({ "locale": "es", "message": "Hola desde la API" })
+    );
+
+    let res_pt = app.get("/api/greet").header("accept-language", "pt").await;
+    assert_eq!(res_pt.status(), StatusCode::OK);
+    assert_eq!(res_pt.header("content-language"), Some("pt-BR"));
+    assert_eq!(
+        res_pt.json(),
+        serde_json::json!({ "locale": "pt_BR", "message": "Olá da API" })
+    );
+
+    // 4. Runtime `ProblemJsonMiddleware` localizes `title` & non-validation `detail` while keeping
+    //    `type` untranslated, and preserves Laravel's localized `422` validation errors
+    let spanish_err = app
+        .post("/api/poll")
+        .header("accept-language", "es")
+        .await;
+    assert_eq!(spanish_err.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        spanish_err.header("content-type"),
+        Some("application/problem+json")
+    );
+    assert_eq!(spanish_err.header("content-language"), Some("es"));
+    assert_eq!(spanish_err.header("vary"), Some("Accept-Language"));
+    assert_eq!(
+        spanish_err.json(),
+        serde_json::json!({
+            "type": "INVALID_POLL_SECRET",
+            "title": "No autorizado",
+            "status": 401,
+            "detail": "Secreto de emparejamiento inválido."
+        })
+    );
+
+    let english_err = app.post("/api/poll").await;
+    assert_eq!(english_err.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(english_err.header("content-language"), Some("en"));
+    assert_eq!(
+        english_err.json(),
+        serde_json::json!({
+            "type": "INVALID_POLL_SECRET",
+            "title": "Unauthorized",
+            "status": 401,
+            "detail": "Invalid pairing poll secret."
+        })
+    );
+
+    let val_es = app
+        .post("/api/subscribe")
+        .header("accept-language", "es")
+        .json(serde_json::json!({ "email": "not-an-email" }))
+        .await;
+    assert_eq!(val_es.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(val_es.header("content-type"), Some("application/problem+json"));
+    assert_eq!(val_es.header("content-language"), Some("es"));
+    let val_body = val_es.json();
+    assert_eq!(val_body["title"], "Entidad no procesable");
+    assert_eq!(val_body["status"], 422);
+    assert_eq!(val_body["errors"]["email"][0], "El campo Correo electrónico debe ser un correo electrónico válido.");
+
+    // 5. Live `/openapi.json` & `/docs` negotiate locale, return distinct ETags, and support `?locale=`
+    let english_http = app.get("/openapi.json").await;
+    assert_eq!(english_http.status(), StatusCode::OK);
+    assert_eq!(english_http.header("content-language"), Some("en"));
+    assert_eq!(english_http.header("vary"), Some("Accept-Language"));
+    let english_etag = english_http.header("etag").unwrap().to_owned();
+    assert_eq!(english_http.json()["info"]["title"], "Localized API");
+
+    let spanish_http = app
+        .get("/openapi.json")
+        .header("accept-language", "es")
+        .await;
+    assert_eq!(spanish_http.status(), StatusCode::OK);
+    assert_eq!(spanish_http.header("content-language"), Some("es"));
+    assert_eq!(spanish_http.header("vary"), Some("Accept-Language"));
+    let spanish_etag = spanish_http.header("etag").unwrap().to_owned();
+    assert_ne!(english_etag, spanish_etag);
+    assert_eq!(spanish_http.json()["info"]["title"], "API Localizada");
+
+    // 304 Not Modified matches locale-specific ETag
+    let es_304 = app
+        .get("/openapi.json")
+        .header("accept-language", "es")
+        .header("if-none-match", &spanish_etag)
+        .await;
+    assert_eq!(es_304.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(es_304.header("content-language"), Some("es"));
+    assert_eq!(es_304.header("vary"), Some("Accept-Language"));
+
+    let pt_query = app.get("/openapi.json?locale=pt_BR").await;
+    assert_eq!(pt_query.status(), StatusCode::OK);
+    assert_eq!(pt_query.header("content-language"), Some("pt-BR"));
+    assert_eq!(pt_query.json()["info"]["title"], "API Localizada PT");
+
+    let docs_es = app.get("/docs").header("accept-language", "es").await;
+    assert_eq!(docs_es.status(), StatusCode::OK);
+    assert_eq!(docs_es.header("content-language"), Some("es"));
+    assert_eq!(docs_es.header("vary"), Some("Accept-Language"));
+    let docs_es_html = docs_es.text();
+    assert!(docs_es_html.contains(r#"<html lang="es">"#));
+    assert!(docs_es_html.contains("<title>API Localizada — Referencia de API</title>"));
+    assert!(docs_es_html.contains(r#"data-url="/openapi.json""#));
+
+    let docs_pt = app.get("/docs?locale=pt_BR").await;
+    assert_eq!(docs_pt.status(), StatusCode::OK);
+    assert_eq!(docs_pt.header("content-language"), Some("pt-BR"));
+    let docs_pt_html = docs_pt.text();
+    assert!(docs_pt_html.contains(r#"<html lang="pt-BR">"#));
+    assert!(docs_pt_html.contains("<title>API Localizada PT — Referência da API</title>"));
+    assert!(docs_pt_html.contains(r#"data-url="/openapi.json?locale=pt_BR""#));
+
+    // 6. CLI `openapi:lang-publish` creates and merges `lang/fr.json` cleanly
+    app.command("openapi:lang-publish fr")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("OpenAPI messages added");
+
+    let fr_json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(lang_dir.join("fr.json")).unwrap()).unwrap();
+    assert_eq!(fr_json["Localized API"], "");
+    assert_eq!(fr_json["API Reference"], "");
+    assert_eq!(fr_json["Email address"], "");
+    assert_eq!(fr_json["Invalid pairing poll secret."], "");
+    assert_eq!(fr_json["Unauthorized"], "");
+    assert_eq!(fr_json["Gone"], "");
+
+    // Re-running is idempotent
+    app.command("openapi:lang-publish fr")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No OpenAPI messages to add");
+
+    // 7. CLI `openapi:generate --locale es` writes localized spec and `--check` validates it
+    let es_out = tmp.path().join("openapi.es.json");
+    let gen_cmd = format!("openapi:generate --locale es --output {}", es_out.display());
+    app.command(&gen_cmd).await.assert_successful();
+    let written_es: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&es_out).unwrap()).unwrap();
+    assert_eq!(written_es["info"]["title"], "API Localizada");
+    assert_eq!(
+        written_es["paths"]["/api/poll"]["post"]["summary"],
+        "Consultar estado de emparejamiento"
+    );
+
+    let check_cmd = format!(
+        "openapi:generate --locale es --check --output {}",
+        es_out.display()
+    );
+    app.command(&check_cmd)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("up to date");
+
+    // 8. `openapi_spec_unlocalized` always returns canonical English keys
+    let raw_spec = openapi_spec_unlocalized(&app).await.to_value().unwrap();
+    assert_eq!(raw_spec["info"]["title"], "Localized API");
+
+    // 9. Global `OpenApiConfig::accept_language(true)` + explicit `supported_locales(...)` +
+    //    standalone `LocalizeMiddleware` attached outside `.openapi()`
+    let global_app = Application::configure()
+        .replace_env(Env::default())
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_config(|config, _| {
+            config
+                .section_mut::<OpenApiConfig>()
+                .title("Global Localized API")
+                .localize(true)
+                .accept_language(true)
+                .supported_locales(["en", "es", "de"]);
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                route.middleware(LocalizeMiddleware).openapi().group(|route| {
+                    route.get("/ping", unlocalized_ping);
+                });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let global_spec = openapi_spec(&global_app).await.to_value().unwrap();
+    let ping_params = global_spec["paths"]["/api/ping"]["get"]["parameters"]
+        .as_array()
+        .unwrap();
+    let ping_accept = ping_params
+        .iter()
+        .find(|p| p["name"] == "Accept-Language" && p["in"] == "header")
+        .unwrap();
+    assert_eq!(ping_accept["schema"]["default"], "en");
+    assert_eq!(
+        ping_accept["schema"]["examples"],
+        serde_json::json!(["en", "es", "de"])
+    );
+    assert_eq!(
+        global_spec["paths"]["/api/ping"]["get"]["responses"]["200"]["headers"]["Content-Language"]
+            ["schema"]["enum"],
+        serde_json::json!(["en", "es", "de"])
+    );
+
+    // 10. `APP_FALLBACK_LOCALE` auto-enables localization, while explicit `.localize(false)` disables it
+    let fallback_env: Env = [("APP_FALLBACK_LOCALE", "en")].into_iter().collect();
+    let base_path_fallback = tmp.path().to_path_buf();
+    let fallback_app = Application::configure()
+        .replace_env(fallback_env)
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_config(move |config, _| {
+            config.app.base_path = base_path_fallback.clone();
+            config
+                .section_mut::<OpenApiConfig>()
+                .title("Localized API")
+                .serve_schema(true);
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                route.openapi().group(|route| {
+                    route.post("/poll", poll_localized);
+                });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let fallback_es = fallback_app
+        .get("/openapi.json")
+        .header("accept-language", "es")
+        .await;
+    assert_eq!(fallback_es.status(), StatusCode::OK);
+    assert_eq!(fallback_es.header("content-language"), Some("es"));
+    assert_eq!(fallback_es.json()["info"]["title"], "API Localizada");
+
+    let disabled_env: Env = [("APP_LOCALE", "en")].into_iter().collect();
+    let base_path_disabled = tmp.path().to_path_buf();
+    let disabled_app = Application::configure()
+        .replace_env(disabled_env)
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_config(move |config, _| {
+            config.app.base_path = base_path_disabled.clone();
+            config
+                .section_mut::<OpenApiConfig>()
+                .title("Localized API")
+                .localize(false)
+                .serve_schema(true);
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                route.openapi().group(|route| {
+                    route.post("/poll", poll_localized);
+                });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let disabled_res = disabled_app
+        .get("/openapi.json")
+        .header("accept-language", "es")
+        .await;
+    assert_eq!(disabled_res.status(), StatusCode::OK);
+    assert_eq!(disabled_res.header("content-language"), None);
+    assert_eq!(disabled_res.json()["info"]["title"], "Localized API");
+}

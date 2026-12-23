@@ -260,13 +260,26 @@ pub fn format_problem_json_response(mut response: Response) -> Response {
     }
 
     let status = response.status();
-    let title = canonical_reason(status.as_u16());
+    let localize = crate::localization::should_localize_runtime(&response);
+    let raw_title = canonical_reason(status.as_u16());
+    let title = if localize {
+        crate::localization::translate_text(raw_title)
+    } else {
+        raw_title.to_owned()
+    };
+    // `InvalidInput` already translates validation messages and its summary via `laravel::lang`,
+    // so only translate non-validation error details here.
+    let detail = if localize && invalid_errors.is_none() {
+        crate::localization::translate_text(&detail)
+    } else {
+        detail
+    };
 
     let mut body = Map::new();
     if let Some(error_type) = error_type {
         body.insert("type".to_owned(), Value::String(error_type.to_owned()));
     }
-    body.insert("title".to_owned(), Value::String(title.to_owned()));
+    body.insert("title".to_owned(), Value::String(title));
     body.insert("status".to_owned(), Value::from(status.as_u16()));
     body.insert("detail".to_owned(), Value::String(detail));
     if let Some(errors) = invalid_errors {

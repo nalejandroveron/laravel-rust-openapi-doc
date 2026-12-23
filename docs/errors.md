@@ -8,6 +8,7 @@ Every `.openapi()` route group automatically attaches `ProblemJsonMiddleware` an
   - `"type"` when the error (or any cause in `error.chain()`, including `.context(...)`) declares `#[error_type("...")]` or `#[openapi(type = "...")]`.
   - `"errors"` for `422` `Valid<T>` / `InvalidInput` failures (even when session middleware is active and `Accept: application/json` is omitted).
   - Non-body headers like `Retry-After` and `X-RateLimit-*` are preserved. Non-error responses, responses already using `application/problem+json`, and routes outside `.openapi()` are untouched.
+  - When localization is enabled (see [Localization & Translations](localization.md)), `title` and non-validation `detail` strings are translated via `laravel::lang::get!` while machine-readable `type` codes stay untouched.
 - **OpenAPI schemas**: inferred `4xx`/`5xx` errors emit `#/components/schemas/ProblemDetails` (`required: ["title", "status", "detail"]`, optional `type` and `instance`); `422` validation responses emit `#/components/schemas/ValidationError` (`required: ["title", "status", "detail", "errors"]`).
 
 ## Deriving `OpenApiErrors`

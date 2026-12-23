@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use crate::errors::{OpenApiErrorVariant, OpenApiErrors, ProblemJsonMiddleware};
 use crate::handler::{OpenApiHandler, OperationDraft};
+use crate::localization::LocalizeMiddleware;
 use crate::schema::{OpenApiSchema, SchemaRegistry};
 use crate::security::{
     AuthGuardChain, GuardInspector, SecurityRequirement, inspect_authenticate_via_ref,
@@ -541,6 +542,14 @@ impl<'a> OpenApiGroup<'a> {
         self.map_group(RouteGroup::precognitive)
     }
 
+    /// Attach [`LocalizeMiddleware`] to all routes in this group so requests negotiate
+    /// `Accept-Language` via `Request::preferred_locale()`, call `laravel::lang::set_locale`,
+    /// emit `Content-Language` + `Vary: Accept-Language`, and automatically document the
+    /// `Accept-Language` request header and `Content-Language` response header.
+    pub fn localized(self) -> Self {
+        self.middleware(LocalizeMiddleware)
+    }
+
     /// Scope nested model bindings for all routes in this group.
     pub fn scope_bindings(self) -> Self {
         self.map_group(RouteGroup::scope_bindings)
@@ -860,6 +869,11 @@ impl OpenApiRouter<'_> {
         self.openapi().precognitive()
     }
 
+    /// Start a nested localized group (attaching [`LocalizeMiddleware`]).
+    pub fn localized(&mut self) -> OpenApiGroup<'_> {
+        self.openapi().localized()
+    }
+
     /// Start a nested group with scoped bindings enabled.
     pub fn scope_bindings(&mut self) -> OpenApiGroup<'_> {
         self.openapi().scope_bindings()
@@ -1173,6 +1187,12 @@ impl OpenApiRoute<'_> {
         self.collector.set_route_precognitive(self.record_index);
         self.route.precognitive();
         self
+    }
+
+    /// Attach [`LocalizeMiddleware`] to this route, negotiating `Accept-Language` at runtime and
+    /// documenting `Accept-Language` and `Content-Language` headers in OpenAPI.
+    pub fn localized(&mut self) -> &mut Self {
+        self.middleware(LocalizeMiddleware)
     }
 
     /// Scope nested model bindings on this route.

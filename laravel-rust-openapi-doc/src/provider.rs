@@ -1,13 +1,14 @@
 //! `LaravelRustOpenApiProvider`, `OpenApiDocument`, `ApplicationExt`, and the `openapi:generate`
 //! console command.
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use laravel::Application;
 use laravel::config::{Config, Env};
@@ -17,9 +18,13 @@ use laravel::foundation::{ApplicationBuilder, ServiceProvider, StartupError};
 use laravel::routing::RouteTable;
 use sha2::{Digest, Sha256};
 
-use crate::builder::build_openapi_spec;
+use crate::builder::{build_openapi_spec, build_openapi_spec_raw};
 use crate::config::{DocsUi, OpenApiConfig, ScalarConfig};
 use crate::docs;
+use crate::localization::{
+    current_locale, discover_supported_locales, has_laravel_context, localize_spec,
+    normalize_locale, publish_openapi_translations, validate_locale_code,
+};
 use crate::routing::{OpenApiCollector, set_active_collector};
 use crate::spec::OpenApiSpec;
 
@@ -64,11 +69,14 @@ impl ServiceProvider for LaravelRustOpenApiProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        let openapi_config = app
+        let mut openapi_config = app
             .config()
             .get::<OpenApiConfig>()
             .cloned()
             .unwrap_or_default();
+        if openapi_config.supported_locales.is_empty() {
+            openapi_config.discovered_locales = discover_supported_locales(&app.config().app);
+        }
         let collector = Arc::new(OpenApiCollector::with_guard_inspectors(
             openapi_config.guard_inspectors.clone(),
         ));
@@ -88,6 +96,7 @@ impl ServiceProvider for LaravelRustOpenApiProvider {
         });
 
         app.commands().add::<OpenApiGenerateCommand>();
+        app.commands().add::<OpenApiLangPublishCommand>();
 
         if openapi_config.serve_schema || openapi_config.docs_ui != DocsUi::None {
             let schema_path = openapi_config.schema_path.clone();
@@ -145,6 +154,7 @@ pub struct OpenApiDocument {
     config: OpenApiConfig,
     collector: Arc<OpenApiCollector>,
     snapshot: Arc<OnceLock<Snapshot>>,
+    localized_snapshots: Arc<RwLock<HashMap<String, Arc<Snapshot>>>>,
 }
 
 impl OpenApiDocument {
@@ -153,6 +163,7 @@ impl OpenApiDocument {
             config,
             collector,
             snapshot: Arc::new(OnceLock::new()),
+            localized_snapshots: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -160,28 +171,62 @@ impl OpenApiDocument {
     ///
     /// Called automatically by [`ApplicationExt::with_openapi`].
     pub fn hydrate_with_routes(&self, routes: &RouteTable) {
-        let spec = build_openapi_spec(&self.config, &self.collector, Some(routes));
+        let spec = build_openapi_spec_raw(&self.config, &self.collector, Some(routes));
         let _ = self.snapshot.set(Snapshot::from_spec(spec));
     }
 
     /// Build a fresh [`OpenApiSpec`] reconciled against `routes`.
+    ///
+    /// When [`OpenApiConfig::localize`] is `true` and called inside an active Laravel context, the
+    /// returned spec is translated into the active `laravel::lang::locale()`.
     pub fn build_with_routes(&self, routes: &RouteTable) -> OpenApiSpec {
         build_openapi_spec(&self.config, &self.collector, Some(routes))
     }
 
-    /// Access the cached [`OpenApiSpec`].
+    /// Build a fresh untranslated (canonical English) [`OpenApiSpec`] reconciled against `routes`.
+    pub fn build_unlocalized_with_routes(&self, routes: &RouteTable) -> OpenApiSpec {
+        build_openapi_spec_raw(&self.config, &self.collector, Some(routes))
+    }
+
+    /// Whether `laravel::lang` localization is enabled for this OpenAPI document.
+    pub fn is_localized(&self) -> bool {
+        self.config.localize
+    }
+
+    /// Access the cached base [`OpenApiSpec`].
     pub fn spec(&self) -> &OpenApiSpec {
         &self.snapshot().spec
     }
 
-    /// Pretty-printed OpenAPI 3.1.0 JSON string.
+    /// Pretty-printed OpenAPI 3.1.0 JSON string for the base spec.
     pub fn json_string(&self) -> String {
         self.snapshot().json.clone()
     }
 
-    /// Strong SHA-256 `ETag` for the serialized OpenAPI document.
+    /// Strong SHA-256 `ETag` for the serialized base OpenAPI document.
     pub fn etag(&self) -> &str {
         &self.snapshot().etag
+    }
+
+    /// Return a cached [`OpenApiSpec`] localized for `locale` (must be called inside an active
+    /// Laravel context to load translations from `lang/<locale>.json`).
+    pub fn spec_for_locale(&self, locale: &str) -> OpenApiSpec {
+        self.localized_snapshot(locale).spec.clone()
+    }
+
+    /// Pretty-printed OpenAPI 3.1.0 JSON string localized for `locale`.
+    pub fn json_string_for_locale(&self, locale: &str) -> String {
+        self.localized_snapshot(locale).json.clone()
+    }
+
+    /// Strong SHA-256 `ETag` for the OpenAPI document localized for `locale`.
+    pub fn etag_for_locale(&self, locale: &str) -> String {
+        self.localized_snapshot(locale).etag.clone()
+    }
+
+    pub(crate) fn json_and_etag_for_locale(&self, locale: &str) -> (String, String) {
+        let snap = self.localized_snapshot(locale);
+        (snap.json.clone(), snap.etag.clone())
     }
 
     /// Configured API title.
@@ -206,23 +251,81 @@ impl OpenApiDocument {
 
     fn snapshot(&self) -> &Snapshot {
         self.snapshot.get_or_init(|| {
-            let spec = build_openapi_spec(&self.config, &self.collector, None);
+            let spec = build_openapi_spec_raw(&self.config, &self.collector, None);
             Snapshot::from_spec(spec)
         })
     }
+
+    fn localized_snapshot(&self, locale: &str) -> Arc<Snapshot> {
+        let key = normalize_locale(locale);
+        if let Ok(guard) = self.localized_snapshots.read()
+            && let Some(existing) = guard.get(&key)
+        {
+            return Arc::clone(existing);
+        }
+
+        let mut spec = self.snapshot().spec.clone();
+        if has_laravel_context() {
+            let previous = current_locale();
+            laravel::lang::set_locale(locale);
+            localize_spec(&mut spec);
+            if let Some(prev) = previous {
+                laravel::lang::set_locale(prev);
+            }
+        }
+        let built = Arc::new(Snapshot::from_spec(spec));
+
+        if let Ok(mut guard) = self.localized_snapshots.write() {
+            return Arc::clone(guard.entry(key).or_insert_with(|| Arc::clone(&built)));
+        }
+        built
+    }
+}
+
+async fn resolve_openapi_document(app: &Application) -> OpenApiDocument {
+    if let Some(handle) = app.config().get::<OpenApiHandle>()
+        && let Some(doc) = handle.document.get()
+    {
+        return doc.clone();
+    }
+    (*app.resolve::<OpenApiDocument>().await).clone()
 }
 
 /// Build the full [`OpenApiSpec`] for a running [`Application`], reconciled against `app.routes()`.
 ///
+/// When [`OpenApiConfig::localize`] is `true`, the returned specification is translated into the
+/// active `laravel::lang::locale()` (or `APP_LOCALE` when called outside a request/command scope).
+///
 /// Ideal for feature tests, contract assertions, and custom export tools.
 pub async fn openapi_spec(app: &Application) -> OpenApiSpec {
-    if let Some(handle) = app.config().get::<OpenApiHandle>()
-        && let Some(doc) = handle.document.get()
-    {
+    let doc = resolve_openapi_document(app).await;
+    if !doc.is_localized() || has_laravel_context() {
         return doc.build_with_routes(app.routes());
     }
-    let doc = app.resolve::<OpenApiDocument>().await;
-    doc.build_with_routes(app.routes())
+    let routes = app.routes();
+    app.scope(async || doc.build_with_routes(routes)).await
+}
+
+/// Build the full [`OpenApiSpec`] for a running [`Application`] translated into an explicit
+/// `locale` (such as `"es"` or `"pt_BR"`), regardless of [`OpenApiConfig::localize`].
+pub async fn openapi_spec_for_locale(app: &Application, locale: &str) -> OpenApiSpec {
+    let doc = resolve_openapi_document(app).await;
+    let routes = app.routes();
+    let locale = locale.to_owned();
+    app.scope(async || {
+        laravel::lang::set_locale(&locale);
+        let mut spec = doc.build_unlocalized_with_routes(routes);
+        localize_spec(&mut spec);
+        spec
+    })
+    .await
+}
+
+/// Build the untranslated (canonical English) [`OpenApiSpec`] for a running [`Application`],
+/// useful for inspecting or exporting raw translation keys.
+pub async fn openapi_spec_unlocalized(app: &Application) -> OpenApiSpec {
+    let doc = resolve_openapi_document(app).await;
+    doc.build_unlocalized_with_routes(app.routes())
 }
 
 /// An [`ApplicationBuilder`] configured to hydrate [`OpenApiDocument`] with Laravel's compiled
@@ -381,6 +484,23 @@ pub struct OpenApiGenerateCommand {
     /// Verify that the file on disk matches generated output without writing (exits 1 on diff).
     #[arg(long)]
     pub check: bool,
+
+    /// Translate the generated OpenAPI specification into this locale (e.g. `es` or `pt_BR`).
+    #[arg(long, value_name = "LOCALE")]
+    pub locale: Option<String>,
+}
+
+/// Add all translatable OpenAPI strings to a `lang/<locale>.json` file
+/// (`laravel openapi:lang-publish <locale>`).
+#[derive(Debug, clap::Parser)]
+#[command(
+    name = "openapi:lang-publish",
+    about = "Add translatable OpenAPI strings and error titles to a language file in `lang/`"
+)]
+pub struct OpenApiLangPublishCommand {
+    /// The language to translate into, such as `es` or `pt_BR`.
+    #[arg(value_parser = validate_locale_code)]
+    pub locale: String,
 }
 
 /// Outcome of syncing a generated OpenAPI document against disk.
@@ -448,7 +568,11 @@ impl OpenApiGenerateCommand {
         let app_config = app.config();
         let openapi_config = app_config.section::<OpenApiConfig>();
         let output_path = resolve_output_path(app_config, self.output, &openapi_config.output_path);
-        let spec = openapi_spec(app).await;
+        let spec = if let Some(locale) = self.locale.as_deref() {
+            openapi_spec_for_locale(app, locale).await
+        } else {
+            openapi_spec(app).await
+        };
 
         match sync_openapi_file(&output_path, &spec, self.check)? {
             WriteOutcome::Written(path) => {
@@ -470,6 +594,25 @@ impl OpenApiGenerateCommand {
                 Ok(1)
             }
         }
+    }
+}
+
+#[laravel::console::command]
+impl OpenApiLangPublishCommand {
+    async fn handle(self, app: &Application, console: &mut Console) -> laravel::Result<u8> {
+        let lang_dir = app.config().app.base_path.join("lang");
+        let spec = openapi_spec_unlocalized(app).await;
+        let outcome =
+            publish_openapi_translations(&lang_dir, &self.locale, &spec, &["API Reference"])?;
+        let display = outcome.path.display();
+
+        match outcome.added {
+            0 => console.info(format!("No OpenAPI messages to add to `{display}`.")),
+            1 => console.info(format!("1 OpenAPI message added to `{display}`.")),
+            added => console.info(format!("{added} OpenAPI messages added to `{display}`.")),
+        }
+
+        Ok(0)
     }
 }
 

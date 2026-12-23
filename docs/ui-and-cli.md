@@ -49,7 +49,15 @@ laravel openapi:generate --check
 
 # Write to a custom path
 laravel openapi:generate --output docs/openapi.json
+
+# Export a localized spec for a specific `lang/<locale>.json` language
+laravel openapi:generate --locale es --output openapi.es.json
+
+# Publish all translatable OpenAPI strings and error status titles into `lang/<locale>.json`
+laravel openapi:lang-publish es
 ```
+
+See [Localization & Translations](localization.md) for configuring localized `/openapi.json`, `/docs`, and `Accept-Language` negotiation.
 
 ---
 

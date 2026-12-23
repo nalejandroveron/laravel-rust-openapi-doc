@@ -320,6 +320,11 @@ impl ScalarConfig {
 /// - `OPENAPI_SCHEMA_PATH`: schema endpoint path (default `"/openapi.json"`)
 /// - `OPENAPI_DOCS_UI`: `"none"` | `"scalar"` | `"swagger"`
 /// - `OPENAPI_DOCS_PATH`: interactive docs endpoint path (default `"/docs"`)
+/// - `OPENAPI_LOCALIZE`: `"true"` / `"false"` (enable `laravel::lang` translation for specs, docs
+///   UI, and `ProblemJsonMiddleware`; auto-enabled when `APP_LOCALE` or `APP_FALLBACK_LOCALE` is
+///   set in the environment)
+/// - `OPENAPI_ACCEPT_LANGUAGE`: `"true"` / `"false"` (document `Accept-Language` and
+///   `Content-Language` headers on every operation even without `LocalizeMiddleware`)
 #[derive(Debug, Clone)]
 pub struct OpenApiConfig {
     /// OpenAPI `info.title`.
@@ -381,6 +386,24 @@ pub struct OpenApiConfig {
     /// Default body format attached to inferred `4xx` / `5xx` error responses without an explicit
     /// body schema. Defaults to [`ErrorResponseFormat::ProblemJson`] (`application/problem+json`).
     pub error_response_format: ErrorResponseFormat,
+    /// Translate OpenAPI spec prose, docs UI, and [`ProblemJsonMiddleware`](crate::ProblemJsonMiddleware)
+    /// responses via `laravel-rust` 0.5's `laravel::lang` system.
+    ///
+    /// Automatically enabled by [`OpenApiConfig::from_env`] when `APP_LOCALE` or
+    /// `APP_FALLBACK_LOCALE` is present in the environment (or when `OPENAPI_LOCALIZE=true`), and
+    /// configurable explicitly via [`Self::localize`].
+    pub localize: bool,
+    /// Document the `Accept-Language` request header and `Content-Language` response header on
+    /// every OpenAPI operation (useful when localization is handled globally or by custom
+    /// middleware instead of [`LocalizeMiddleware`](crate::LocalizeMiddleware)).
+    pub accept_language: bool,
+    /// Explicit list of supported locales documented for `Accept-Language` / `Content-Language`
+    /// headers (e.g. `["en", "es", "pt_BR"]`). When empty, locales are auto-discovered from
+    /// `APP_LOCALE` and `lang/*.json`.
+    pub supported_locales: Vec<String>,
+    /// Auto-discovered locales populated from Laravel's `app` config (`APP_LOCALE` + `lang/*.json`)
+    /// during provider registration.
+    pub(crate) discovered_locales: Vec<String>,
     /// Explicit path-level [`PathItem`] metadata merged onto `paths.<path>` (`$ref`, `summary`,
     /// `description`, `servers`, `parameters`, `extensions`, or manual operations).
     pub(crate) path_items: IndexMap<String, ComponentFactory<PathItem>>,
@@ -440,6 +463,10 @@ impl Default for OpenApiConfig {
             middleware_security: Vec::new(),
             default_auth_security: None,
             error_response_format: ErrorResponseFormat::default(),
+            localize: false,
+            accept_language: false,
+            supported_locales: Vec::new(),
+            discovered_locales: Vec::new(),
             path_items: IndexMap::new(),
             webhooks: IndexMap::new(),
             component_schemas: IndexMap::new(),
@@ -524,6 +551,29 @@ impl OpenApiConfig {
             && !path.trim().is_empty()
         {
             config.docs_path = normalize_local_path(&path);
+        }
+
+        if let Some(localize) = env.get::<String>("OPENAPI_LOCALIZE") {
+            match localize.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => config.localize = true,
+                "0" | "false" | "no" | "off" => config.localize = false,
+                _ => {}
+            }
+        } else if env
+            .get::<String>("APP_LOCALE")
+            .is_some_and(|v| !v.trim().is_empty())
+            || env
+                .get::<String>("APP_FALLBACK_LOCALE")
+                .is_some_and(|v| !v.trim().is_empty())
+        {
+            config.localize = true;
+        }
+
+        if let Some(accept_lang) = env.get::<String>("OPENAPI_ACCEPT_LANGUAGE") {
+            config.accept_language = matches!(
+                accept_lang.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            );
         }
 
         config
@@ -913,6 +963,41 @@ impl OpenApiConfig {
         self
     }
 
+    /// Enable or disable `laravel::lang` localization for OpenAPI specs, live docs UI, and
+    /// [`ProblemJsonMiddleware`](crate::ProblemJsonMiddleware) responses.
+    ///
+    /// Automatically enabled by [`Self::from_env`] whenever `APP_LOCALE` or `APP_FALLBACK_LOCALE`
+    /// is set in the environment (or `OPENAPI_LOCALIZE=true`).
+    pub fn localize(&mut self, enabled: bool) -> &mut Self {
+        self.localize = enabled;
+        self
+    }
+
+    /// Document the `Accept-Language` request header and `Content-Language` response header on
+    /// every OpenAPI operation.
+    ///
+    /// Routes using [`LocalizeMiddleware`](crate::LocalizeMiddleware) or `.localized()` already
+    /// document these headers automatically; enable this when using your own custom or global
+    /// localization middleware.
+    pub fn accept_language(&mut self, enabled: bool) -> &mut Self {
+        self.accept_language = enabled;
+        self
+    }
+
+    /// Explicitly set the supported locales documented for `Accept-Language` and
+    /// `Content-Language` headers (e.g. `["en", "es", "pt_BR"]`).
+    ///
+    /// When left empty, supported locales are discovered automatically from `APP_LOCALE` and
+    /// `lang/*.json`.
+    pub fn supported_locales<I, S>(&mut self, locales: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.supported_locales = locales.into_iter().map(Into::into).collect();
+        self
+    }
+
     /// Configure path-level metadata (`$ref`, `summary`, `description`, `servers`, shared
     /// `parameters`, `extensions`, or manual operations) merged onto `paths.<path>`.
     pub fn path_item(&mut self, path: impl Into<String>, path_item: PathItem) -> &mut Self {
@@ -1254,5 +1339,40 @@ fn normalize_local_path(path: &str) -> String {
         trimmed.trim_end_matches('/').to_owned()
     } else {
         format!("/{}", trimmed.trim_end_matches('/'))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_from(pairs: &[(&str, &str)]) -> Env {
+        pairs.iter().copied().collect()
+    }
+
+    #[test]
+    fn from_env_auto_enables_localize_from_app_locale_or_fallback_locale() {
+        let empty = OpenApiConfig::from_env(&Env::default());
+        assert!(!empty.localize);
+        assert!(!empty.accept_language);
+
+        let from_app_locale = OpenApiConfig::from_env(&env_from(&[("APP_LOCALE", "en")]));
+        assert!(from_app_locale.localize);
+
+        let from_fallback = OpenApiConfig::from_env(&env_from(&[("APP_FALLBACK_LOCALE", "en")]));
+        assert!(from_fallback.localize);
+
+        let explicitly_disabled = OpenApiConfig::from_env(&env_from(&[
+            ("APP_LOCALE", "en"),
+            ("OPENAPI_LOCALIZE", "false"),
+        ]));
+        assert!(!explicitly_disabled.localize);
+
+        let explicitly_enabled = OpenApiConfig::from_env(&env_from(&[
+            ("OPENAPI_LOCALIZE", "true"),
+            ("OPENAPI_ACCEPT_LANGUAGE", "true"),
+        ]));
+        assert!(explicitly_enabled.localize);
+        assert!(explicitly_enabled.accept_language);
     }
 }

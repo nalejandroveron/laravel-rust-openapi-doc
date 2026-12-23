@@ -20,7 +20,23 @@ use crate::spec::{
 
 /// Build a complete OpenAPI 3.1.0 specification from the application's configuration, collected
 /// `.openapi()` routes, and (when available) Laravel's compiled [`RouteTable`].
+///
+/// When [`OpenApiConfig::localize`] is `true` and called inside an active Laravel context,
+/// human-readable spec strings are translated into the active `laravel::lang::locale()`.
 pub fn build_openapi_spec(
+    config: &OpenApiConfig,
+    collector: &OpenApiCollector,
+    route_table: Option<&RouteTable>,
+) -> OpenApiSpec {
+    let mut spec = build_openapi_spec_raw(config, collector, route_table);
+    if config.localize {
+        crate::localization::localize_spec(&mut spec);
+    }
+    spec
+}
+
+/// Build an untranslated (canonical English) [`OpenApiSpec`].
+pub(crate) fn build_openapi_spec_raw(
     config: &OpenApiConfig,
     collector: &OpenApiCollector,
     route_table: Option<&RouteTable>,
@@ -273,10 +289,12 @@ pub fn build_openapi_spec(
 
                     // Infer responses, headers, and parameters from built-in Laravel middleware
                     // (Throttle, RequireVerifiedEmail, ValidateSignature, LimitBody/LimitUploads,
-                    // Timeout, RequireFeature, and `.precognitive()`). Runs after `resolve_security`
-                    // so `Throttle` headers also attach to `401`, and uses `or_insert` so explicit
-                    // annotation/route responses and headers take precedence.
+                    // Timeout, RequireFeature, LocalizeMiddleware, and `.precognitive()`). Runs
+                    // after `resolve_security` so `Throttle` / `LocalizeMiddleware` headers also
+                    // attach to `401`, and uses `or_insert` so explicit annotation/route responses
+                    // and headers take precedence.
                     apply_builtin_middleware_inference(
+                        config,
                         &mut parameters,
                         &mut responses,
                         record,
@@ -881,6 +899,7 @@ fn push_parameter_if_absent(parameters: &mut Vec<RefOr<ParameterSpec>>, param: P
 }
 
 fn apply_builtin_middleware_inference(
+    config: &OpenApiConfig,
     parameters: &mut Vec<RefOr<ParameterSpec>>,
     responses: &mut IndexMap<String, RefOr<ResponseSpec>>,
     record: &RecordedRoute,
@@ -893,6 +912,7 @@ fn apply_builtin_middleware_inference(
     let mut has_upload_limit = false;
     let mut has_timeout = false;
     let mut has_require_feature = false;
+    let mut has_localize = config.accept_language;
     let mut is_precognitive = record.precognitive;
 
     for mw in middleware {
@@ -918,6 +938,9 @@ fn apply_builtin_middleware_inference(
         }
         if matches_generic_middleware(mw, "RequireFeature") {
             has_require_feature = true;
+        }
+        if matches_middleware_name(mw, "LocalizeMiddleware") {
+            has_localize = true;
         }
         if matches_middleware_name(mw, "HandlePrecognitiveRequests") {
             is_precognitive = true;
@@ -1024,6 +1047,48 @@ fn apply_builtin_middleware_inference(
                     RefOr::Item(
                         HeaderSpec::new(json!({ "type": "integer" }))
                             .description("Number of requests remaining in the current window."),
+                    )
+                });
+        }
+    }
+
+    if has_localize {
+        let (default_locale, supported_locales) =
+            crate::localization::effective_bcp47_locales(config);
+
+        let mut accept_schema = serde_json::Map::new();
+        accept_schema.insert("type".to_owned(), json!("string"));
+        if let Some(default_tag) = &default_locale {
+            accept_schema.insert("default".to_owned(), json!(default_tag));
+        }
+        if !supported_locales.is_empty() {
+            accept_schema.insert("examples".to_owned(), json!(supported_locales));
+        }
+
+        push_parameter_if_absent(
+            parameters,
+            ParameterSpec::header("Accept-Language", Value::Object(accept_schema))
+                .description("Preferred response language."),
+        );
+
+        let mut content_lang_schema = serde_json::Map::new();
+        content_lang_schema.insert("type".to_owned(), json!("string"));
+        if !supported_locales.is_empty() {
+            content_lang_schema.insert("enum".to_owned(), json!(supported_locales));
+        }
+        let content_lang_schema = Value::Object(content_lang_schema);
+
+        for entry in responses.values_mut() {
+            let RefOr::Item(response) = entry else {
+                continue;
+            };
+            response
+                .headers
+                .entry("Content-Language".to_owned())
+                .or_insert_with(|| {
+                    RefOr::Item(
+                        HeaderSpec::new(content_lang_schema.clone())
+                            .description("Language of the response payload."),
                     )
                 });
         }

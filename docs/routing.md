@@ -104,6 +104,7 @@ Without any extra attributes, `laravel-rust-openapi-doc` derives paths, paramete
 | `Timeout` | `503` (suppressed by `Timeout::none()`) |
 | `RequireFeature` | `400` (`Required feature is not active`) |
 | `.precognitive()` | Optional `Precognition` / `Precognition-Validate-Only` headers + `204` (`Precognition-Success` header) |
+| `LocalizeMiddleware` / `.localized()` | Optional `Accept-Language` request header (with default & supported locale examples) + `Content-Language` response header on every response (see [Localization](localization.md)) |
 
 ## Optional Route Parameters & Redirects
 

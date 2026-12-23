@@ -66,6 +66,7 @@ pub mod config;
 pub mod docs;
 pub mod errors;
 pub mod handler;
+pub mod localization;
 pub mod provider;
 pub mod registry;
 pub mod resource;
@@ -87,9 +88,15 @@ pub use handler::{ModelBinding, OpenApiHandler, OpenApiInput, OpenApiOutput, Ope
 pub use laravel_rust_openapi_doc_macros::{
     OpenApiErrors, OpenApiSchema, openapi, openapi_resource,
 };
+pub use localization::{
+    LocalizeMiddleware, PublishTranslationsOutcome, collect_translatable_strings,
+    discover_supported_locales, localize_spec, normalize_locale, publish_openapi_translations,
+    to_bcp47_locale, translate_text,
+};
 pub use provider::{
     ApplicationExt, LaravelRustOpenApiProvider, OpenApiApplication, OpenApiDocument,
-    OpenApiGenerateCommand, WriteOutcome, is_serve_invocation, openapi_spec, sync_openapi_file,
+    OpenApiGenerateCommand, OpenApiLangPublishCommand, WriteOutcome, is_serve_invocation,
+    openapi_spec, openapi_spec_for_locale, openapi_spec_unlocalized, sync_openapi_file,
     validate_openapi_wired,
 };
 pub use resource::{OpenApiResource, OpenApiResourceRoutes};
@@ -111,6 +118,7 @@ pub use spec::{
 /// Convenient imports for route files, handlers, and DTOs.
 pub mod prelude {
     pub use crate::errors::{OpenApiErrorVariant, OpenApiErrors};
+    pub use crate::localization::LocalizeMiddleware;
     pub use crate::resource::OpenApiResource;
     pub use crate::routing::{OpenApiRouteGroupExt, OpenApiRouterExt};
     pub use crate::schema::OpenApiSchema;

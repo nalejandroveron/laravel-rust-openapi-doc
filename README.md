@@ -5,6 +5,7 @@ OpenAPI **3.1.0** generation, validation-aware schema derivation, route introspe
 - **Zero-boilerplate inference**: derives request bodies, path/query parameters, pagination, middleware headers/errors, and responses directly from handler signatures.
 - **Validation & model aware**: translates `#[validate(...)]`, `#[serde(...)]`, `#[model]`, `Sometimes<T>`, and Laravel built-in types into JSON Schema 2020-12.
 - **RFC 9457 Problem Details**: aligns runtime HTTP errors (`ProblemJsonMiddleware`) with `#[derive(OpenApiErrors)]` schemas and examples out of the box.
+- **Laravel `lang` localization**: translates OpenAPI specs, Scalar/Swagger UI, and runtime `ProblemJsonMiddleware` errors via `laravel-rust` 0.5's `laravel::lang`, with `LocalizeMiddleware` (`Accept-Language` / `Content-Language`) and `laravel openapi:lang-publish`.
 - **Full OpenAPI 3.1.0 coverage**: all 5 security schemes, guard chains, `.domain(...)` servers, webhooks & callbacks, multipart/form encoding, reusable `components`, `links`, and `x-*` extensions.
 - **Interactive UI & CI export**: built-in Scalar / Swagger UI routes and `laravel openapi:generate --check` drift verification.
 
@@ -114,3 +115,4 @@ laravel openapi:generate --check  # Fail in CI on spec drift
 | [Requests, Responses & Examples](docs/requests-and-responses.md) | Ad-hoc parameters, serialization styles & `content`, non-JSON/multi-media responses, multipart/form `encoding`, `ExampleSpec`, and `request_body(...)` |
 | [Servers, Webhooks, Components & Extensions](docs/openapi-features.md) | `ServerVariable` & `.domain(...)` routing, top-level webhooks, operation callbacks, all 10 `components` collections, `$ref`, `links`, `externalDocs`, and `x-*` extensions |
 | [Interactive Docs UI & CLI Export](docs/ui-and-cli.md) | Scalar / Swagger UI themes, protected/manual doc routes, and `laravel openapi:generate` flags |
+| [Localization & Translations](docs/localization.md) | `laravel::lang` spec & docs translation, localized `ProblemJsonMiddleware`, `LocalizeMiddleware` / `.localized()`, `openapi:lang-publish`, and `--locale` export |
