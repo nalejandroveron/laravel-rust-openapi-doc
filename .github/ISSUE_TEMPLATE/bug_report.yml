@@ -20,6 +20,6 @@ body:
     id: versions
     attributes:
       label: Crate & Rust Versions
-      placeholder: "laravel-rust-openapi-doc 0.1.0, laravel-rust 0.4.x, rustc 1.99+"
+      placeholder: "laravel-rust-openapi-doc 0.3.x, laravel-rust 0.5.x, rustc 1.99+"
     validations:
       required: true

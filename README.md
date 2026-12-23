@@ -1,4 +1,4 @@
-# laravel-rust-openapi-doc
+# `laravel-rust-openapi-doc`
 
 OpenAPI **3.1.0** generation, validation-aware schema derivation, route introspection, CLI export, and interactive docs (Scalar / Swagger UI) for [`laravel-rust`](https://crates.io/crates/laravel-rust) 0.5 applications.
 
