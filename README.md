@@ -15,7 +15,7 @@ Add `laravel-rust-openapi-doc` to your `Cargo.toml` (requires Rust 1.99+ and `la
 
 ```toml
 [dependencies]
-laravel-rust-openapi-doc = "0.2.0"
+laravel-rust-openapi-doc = "0.3.0"
 ```
 
 Depends on `laravel-rust` with `default-features = false` to keep API applications lean. Database and model relation schemas (`MorphType`, `MorphKey`, `CursorPaginator`, `Joined`, `HasOne`, `HasMany`, `BelongsTo`, `BelongsToMany`, etc.) activate automatically whenever your app enables a `laravel-rust` database feature.
