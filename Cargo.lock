@@ -1957,7 +1957,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-openapi-doc"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "indexmap",
  "inventory",
@@ -1973,7 +1973,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-openapi-doc-macros"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "proc-macro2",
  "quote",
