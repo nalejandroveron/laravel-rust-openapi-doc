@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1](https://github.com/nalejandroveron/laravel-rust-openapi-doc/compare/laravel-rust-openapi-doc-v0.4.0...laravel-rust-openapi-doc-v0.4.1) - 2026-12-25
+
+### Added
+
+- emit typed error_type enums in ProblemDetails error schemas
+
 ## [0.4.0](https://github.com/nalejandroveron/laravel-rust-openapi-doc/compare/laravel-rust-openapi-doc-v0.3.0...laravel-rust-openapi-doc-v0.4.0) - 2026-12-25
 
 ### Added
