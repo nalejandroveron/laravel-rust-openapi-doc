@@ -51,7 +51,36 @@ route
     .security(SecurityRequirement::scheme("ClientCert").and_scoped("OAuth2", ["service:sync"]));
 ```
 
-## Automatic Guard Mapping
+## Self-Documenting Guards & Middleware (`#[openapi_middleware]`)
+
+Instead of wiring every custom middleware or `RequestGuard` in `OpenApiConfig`, annotate it directly at its definition site with `#[openapi_middleware(...)]` (compatible with `#[singleton]` in either order):
+
+```rust
+use laravel::auth::RequestGuard;
+use laravel::container::singleton;
+use laravel_rust_openapi_doc::prelude::*;
+
+#[singleton]
+#[openapi_middleware(
+    security_scheme(name = "RunnerAuth", bearer_jwt, description = "Runner JWT"),
+    security("RunnerAuth"),
+    header(name = "X-Runner-Version", description = "Runner agent version"),
+    errors(RunnerAuthError),
+)]
+pub struct RunnerTokens {
+    // ...
+}
+```
+
+- **Unused schemes are omitted**: security schemes declared via `#[openapi_middleware]` are emitted into `components.securitySchemes` only when at least one documented route actually uses that middleware or guard.
+- **Automatic guard chains**: `RequestGuard` types annotated with `#[openapi_middleware]` (or registered via `register_openapi_middleware!`) automatically register their `AuthenticateVia<G>` guard inspector, so `.or::<G2>()`, `.or_session()`, and `.optional()` chains work in `.openapi().middleware(...)` without calling `config.register_guard::<G>()` or `config.guard_security::<G>()` in `src/app.rs`.
+- **Global / outer-router middleware**: works even when the middleware or guard is attached outside `.openapi()` and discovered via Laravel's `RouteTable`.
+- **Dynamic & instance-level docs**: for dynamic logic (reading `ctx.config()` or inspecting middleware instance fields like `RequireHeader::new("X-Tenant-Id")`), implement `OpenApiMiddleware` manually and annotate the `impl` block with `#[openapi_middleware]` (or call `register_openapi_middleware!(MyMiddleware)`).
+- **Opt-out**: `.without_middleware::<M>()` suppresses `M`'s self-documented security, parameters, responses, errors, and headers.
+
+See [Self-Documenting Middleware & Request Guards](middleware.md) for the full `#[openapi_middleware]` attribute reference, manual `OpenApiMiddleware` implementations, instance-level inspection, and foreign/generic middleware registration.
+
+## Automatic Guard Mapping (`OpenApiConfig`)
 
 Bind guards to security schemes in `OpenApiConfig`. Every route using `Authenticate::via::<G>()` automatically gets the matching `security` requirement and a `401` response:
 
@@ -129,10 +158,12 @@ route.openapi().public().group(|route| { ... });                                
 ```
 
 **Precedence (highest to lowest):**
-1. Route / group `.public()` or `.security(...)`
+1. Route `.public()` or `.security(...)`
 2. Handler `#[openapi(public)]` or `#[openapi(security(...))]`
-3. Matched `guard_security` / `middleware_security` rules
-4. `default_auth_security` (triggered only by `Authenticated<U>`, `Authenticate`, or `Authenticate::via::<G>()`, never by guest-only middleware like `RedirectIfAuthenticated`)
+3. Group `.public()` or `.security(...)`
+4. Matched `OpenApiConfig` rules (`guard_security` / `middleware_security` / `session_security`)
+5. Self-documented `#[openapi_middleware]` / `OpenApiMiddleware` descriptors
+6. `default_auth_security` (triggered only by `Authenticated<U>`, `Authenticate`, or `Authenticate::via::<G>()`, never by guest-only middleware like `RedirectIfAuthenticated`)
 
 ---
 

@@ -8097,3 +8097,619 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
     assert_eq!(disabled_res.header("content-language"), None);
     assert_eq!(disabled_res.json()["info"]["title"], "Localized API");
 }
+
+
+#[tokio::test]
+async fn supports_self_documenting_middleware_guards_instance_inspection_and_precedence() {
+    use laravel::auth::{Authenticate, RequestGuard};
+    use laravel::container::singleton;
+    use laravel::errors::Status;
+    use laravel::http::{Middleware, Next, Request, Response};
+    use laravel::http::middleware::{LimitBody, Throttle};
+    use laravel_rust_openapi_doc::{
+        MiddlewareDocContext, MiddlewareInstanceDoc, OpenApiMiddleware, ParameterSpec,
+        openapi_middleware, openapi_spec_for_locale, openapi_spec_unlocalized,
+    };
+
+    #[allow(dead_code)]
+    #[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+    enum TenantMiddlewareError {
+        #[error("Tenant account is suspended.")]
+        #[status(403)]
+        #[error_type("TENANT_SUSPENDED")]
+        Suspended,
+
+        #[error("Invalid tenant signature token.")]
+        #[status(401)]
+        #[error_type("INVALID_TENANT_TOKEN")]
+        InvalidToken,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize, OpenApiSchema)]
+    struct TraceInfoDto {
+        trace_id: String,
+    }
+
+    // 1. Custom zero-sized middleware using `#[openapi_middleware(...)]` with security scheme,
+    // compound security, request parameters, custom responses, OpenApiErrors, and all-response +
+    // status-specific headers.
+    #[openapi_middleware(
+        security_scheme(name = "TenantBearer", bearer, description = "Tenant bearer token"),
+        security_scheme(
+            name = "TenantKey",
+            api_key_header("X-Tenant-Key"),
+            description = "Tenant API key"
+        ),
+        security("TenantBearer+TenantKey"),
+        header(name = "X-Tenant-Id", required, description = "Target tenant identifier"),
+        query(name = "audit", schema = bool, description = "Include audit metadata"),
+        response(status = 423, description = "Tenant resource locked"),
+        response_header(name = "X-Trace-Id", description = "Distributed trace ID"),
+        response_header(status = 200, name = "X-Tenant-Cache", description = "Cache status"),
+        errors(TenantMiddlewareError),
+    )]
+    #[derive(Debug, Clone, Copy, Default)]
+    struct TenantContextMiddleware;
+
+    impl Middleware for TenantContextMiddleware {
+        async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+            Ok(next.run(request).await)
+        }
+    }
+
+    // 2. Unused self-documented middleware — its security scheme MUST NOT leak into
+    // `components.securitySchemes`.
+    #[openapi_middleware(
+        security_scheme(name = "UnusedSecretScheme", bearer, description = "Should never appear"),
+        security("UnusedSecretScheme"),
+        header(name = "X-Unused", required),
+    )]
+    #[derive(Debug, Clone, Copy, Default)]
+    struct UnusedSelfDocMiddleware;
+
+    impl Middleware for UnusedSelfDocMiddleware {
+        async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+            Ok(next.run(request).await)
+        }
+    }
+
+    // 3. Middleware with `no_unauthorized_response` (declares security + 403, does not force 401).
+    #[openapi_middleware(
+        security_scheme(name = "WebhookHmac", api_key_header("X-Webhook-Signature")),
+        security("WebhookHmac"),
+        no_unauthorized_response,
+        response(status = 403, description = "Invalid webhook signature"),
+    )]
+    #[derive(Debug, Clone, Copy, Default)]
+    struct WebhookHmacMiddleware;
+
+    impl Middleware for WebhookHmacMiddleware {
+        async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+            Ok(next.run(request).await)
+        }
+    }
+
+    // 4. Custom `RequestGuard` structs with `#[singleton]` in BOTH attribute orders — NO
+    // `OpenApiConfig::guard_security` or `register_guard` calls needed!
+    #[singleton]
+    #[openapi_middleware(
+        security_scheme(
+            name = "SelfDocRunnerToken",
+            bearer_jwt,
+            description = "Self-documented runner JWT"
+        ),
+        security("SelfDocRunnerToken"),
+        header(name = "X-Runner-Version", description = "Runner agent version"),
+    )]
+    #[derive(Debug, Default)]
+    struct SelfDocRunnerGuard;
+
+    impl RequestGuard for SelfDocRunnerGuard {
+        type User = RunnerDto;
+
+        async fn user(&self, _request: &mut Request) -> laravel::Result<Option<RunnerDto>> {
+            Ok(None)
+        }
+    }
+
+    #[openapi_middleware(
+        security_scheme(
+            name = "SelfDocDeviceKey",
+            api_key_header("X-Device-Key"),
+            description = "Self-documented device key"
+        ),
+        security("SelfDocDeviceKey"),
+    )]
+    #[singleton]
+    #[derive(Debug, Default)]
+    struct SelfDocDeviceGuard;
+
+    impl RequestGuard for SelfDocDeviceGuard {
+        type User = RunnerDto;
+
+        async fn user(&self, _request: &mut Request) -> laravel::Result<Option<RunnerDto>> {
+            Ok(None)
+        }
+    }
+
+    // 5. Self-documented guard whose security is overridden by `OpenApiConfig::guard_security`.
+    #[openapi_middleware(
+        security_scheme(name = "DefaultOverriddenScheme", bearer),
+        security("DefaultOverriddenScheme"),
+        header(name = "X-Override-Guard-Header", description = "Still attached from guard"),
+    )]
+    #[derive(Debug, Default)]
+    struct OverriddenSelfDocGuard;
+
+    impl RequestGuard for OverriddenSelfDocGuard {
+        type User = RunnerDto;
+
+        async fn user(&self, _request: &mut Request) -> laravel::Result<Option<RunnerDto>> {
+            Ok(None)
+        }
+    }
+
+    // 6. Manual `#[openapi_middleware]` on `impl OpenApiMiddleware` with dynamic config access
+    // AND instance-level inspection (`RequireHeader::new("...")`).
+    #[derive(Debug, Clone)]
+    struct RequireHeader {
+        name: &'static str,
+        description: &'static str,
+    }
+
+    impl RequireHeader {
+        const fn new(name: &'static str, description: &'static str) -> Self {
+            Self { name, description }
+        }
+    }
+
+    impl Middleware for RequireHeader {
+        async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+            Ok(next.run(request).await)
+        }
+    }
+
+    #[openapi_middleware]
+    impl OpenApiMiddleware for RequireHeader {
+        fn describe_openapi(ctx: &mut MiddlewareDocContext<'_>) {
+            let api_title = ctx.config().title.clone();
+            ctx.parameter(
+                ParameterSpec::header("X-Required-Default", serde_json::json!({ "type": "string" }))
+                    .required(true)
+                    .description(format!("Required header for {api_title}")),
+            );
+        }
+
+        fn describe_instance(&self) -> Option<MiddlewareInstanceDoc> {
+            let name = self.name;
+            let description = self.description;
+            Some(MiddlewareInstanceDoc::new(move |ctx| {
+                ctx.parameter(
+                    ParameterSpec::header(name, serde_json::json!({ "type": "string" }))
+                        .required(true)
+                        .description(description),
+                );
+            }))
+        }
+    }
+
+    // 7. Global / outer-router middleware (never passed to `.openapi().middleware(...)`).
+    #[openapi_middleware(
+        response_header(name = "X-Global-Correlation", description = "Global correlation ID"),
+        response(status = 502, description = "Upstream gateway failure"),
+    )]
+    #[derive(Debug, Clone, Copy, Default)]
+    struct GlobalAuditMiddleware;
+
+    impl Middleware for GlobalAuditMiddleware {
+        async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+            Ok(next.run(request).await)
+        }
+    }
+
+    async fn simple_ok() -> Json<TraceInfoDto> {
+        Json(TraceInfoDto {
+            trace_id: "t1".to_owned(),
+        })
+    }
+
+    async fn optional_runner_handler(_user: Option<Authenticated<RunnerDto>>) -> &'static str {
+        "ok"
+    }
+
+    #[openapi(public)]
+    async fn public_annotated_handler() -> &'static str {
+        "public"
+    }
+
+    #[openapi(security("HandlerOverrideScheme"))]
+    async fn handler_sec_override() -> &'static str {
+        "handler-sec"
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let lang_dir = tmp.path().join("lang");
+    std::fs::create_dir_all(&lang_dir).unwrap();
+    std::fs::write(
+        lang_dir.join("es.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "Tenant bearer token": "Token portador del inquilino",
+            "Target tenant identifier": "Identificador del inquilino",
+            "Tenant resource locked": "Recurso del inquilino bloqueado",
+            "Distributed trace ID": "ID de traza distribuida"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let base_path = tmp.path().to_path_buf();
+    let app = Application::configure()
+        .replace_env([("APP_LOCALE", "en")].into_iter().collect())
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_config(move |config, _| {
+            config.app.base_path = base_path.clone();
+            config
+                .section_mut::<OpenApiConfig>()
+                .title("Self-Doc Middleware API")
+                .security_scheme(
+                    "HandlerOverrideScheme",
+                    SecurityScheme::bearer("Handler override scheme"),
+                )
+                .security_scheme(
+                    "GroupOverrideScheme",
+                    SecurityScheme::bearer("Group override scheme"),
+                )
+                .security_scheme(
+                    "RouteOverrideScheme",
+                    SecurityScheme::bearer("Route override scheme"),
+                )
+                .security_for_guard::<OverriddenSelfDocGuard>(
+                    "ConfigOverrideScheme",
+                    SecurityScheme::bearer("Config override beats self-doc"),
+                )
+                .security_for_session(
+                    "SessionCookie",
+                    SecurityScheme::api_key_cookie("laravel_session", "Session cookie"),
+                );
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                // Global/outer middleware outside `.openapi()`, plus outer `Throttle` & outer
+                // `RequireHeader` (testing type-level fallback from `RouteTable`).
+                route
+                    .middleware(GlobalAuditMiddleware)
+                    .openapi()
+                    .group(|route| {
+                        // A. Full custom declarative middleware
+                        route
+                            .get("/tenant", simple_ok)
+                            .middleware(TenantContextMiddleware);
+
+                        // B. `.without_middleware::<TenantContextMiddleware>()` suppresses everything
+                        route
+                            .prefix("/suppressed")
+                            .middleware(TenantContextMiddleware)
+                            .group(|route| {
+                                route
+                                    .get("/open", simple_ok)
+                                    .without_middleware::<TenantContextMiddleware>();
+                            });
+
+                        // C. `no_unauthorized_response` middleware
+                        route
+                            .post("/webhook", simple_ok)
+                            .middleware(WebhookHmacMiddleware);
+
+                        // D. Self-documented RequestGuard chain `.or().or_session().optional()`
+                        // WITHOUT any `OpenApiConfig` registration!
+                        route
+                            .get("/runner-feed", optional_runner_handler)
+                            .middleware(
+                                Authenticate::via::<SelfDocRunnerGuard>()
+                                    .or::<SelfDocDeviceGuard>()
+                                    .or_session()
+                                    .optional(),
+                            );
+
+                        // E. Self-documented guard overridden by `OpenApiConfig::guard_security`
+                        route
+                            .get("/config-override", simple_ok)
+                            .middleware(Authenticate::via::<OverriddenSelfDocGuard>());
+
+                        // F. Precedence: route > handler `#[openapi(...)]` > group > middleware
+                        route
+                            .prefix("/precedence")
+                            .middleware(Authenticate::via::<SelfDocRunnerGuard>())
+                            .security("GroupOverrideScheme")
+                            .group(|route| {
+                                // Inherits group override (beats middleware)
+                                route.get("/group-wins", simple_ok);
+                                // Handler `#[openapi(public)]` beats group override
+                                route.get("/handler-public-wins", public_annotated_handler);
+                                // Handler `#[openapi(security(...))]` beats group override
+                                route.get("/handler-sec-wins", handler_sec_override);
+                                // Route `.security(...)` beats handler `#[openapi(security(...))]`
+                                route
+                                    .get("/route-wins", handler_sec_override)
+                                    .security("RouteOverrideScheme");
+                            });
+
+                        // G. Instance-level parameterized middleware (two instances on one route)
+                        route
+                            .get("/instance-headers", simple_ok)
+                            .middleware(RequireHeader::new("X-Region", "Deployment region"))
+                            .middleware(RequireHeader::new("X-Workspace", "Workspace slug"));
+
+                        // H. Instance-level Throttle enrichment
+                        route
+                            .get("/throttled-enriched", simple_ok)
+                            .middleware(Throttle::per_minute(60));
+
+                        // I. LimitBody override precedence: group limit -> route none (suppressed),
+                        // and group none -> route limit (re-enabled).
+                        route
+                            .prefix("/limits-off")
+                            .middleware(LimitBody::megabytes(5))
+                            .group(|route| {
+                                route
+                                    .post("/stream", simple_ok)
+                                    .middleware(LimitBody::none());
+                            });
+                        route
+                            .prefix("/limits-on")
+                            .middleware(LimitBody::none())
+                            .group(|route| {
+                                route
+                                    .post("/bounded", simple_ok)
+                                    .middleware(LimitBody::megabytes(2));
+                            });
+                    });
+
+                // J. Outer-router self-documented guard, outer RequireHeader, and outer Throttle
+                // (never passed to `.openapi().middleware(...)`, resolved purely via `RouteTable`).
+                route
+                    .prefix("/outer")
+                    .middleware(Authenticate::via::<SelfDocRunnerGuard>())
+                    .middleware(RequireHeader::new("X-Ignored-At-Type-Level", "Ignored"))
+                    .middleware(Throttle::per_minute(30))
+                    .openapi()
+                    .group(|route| {
+                        route.get("/item", simple_ok);
+                    });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let spec = openapi_spec_unlocalized(&app).await.to_value().unwrap();
+
+    // Verify unused security schemes do NOT leak into `components.securitySchemes`.
+    let schemes = spec["components"]["securitySchemes"].as_object().unwrap();
+    assert!(!schemes.contains_key("UnusedSecretScheme"));
+    assert!(!schemes.contains_key("DefaultOverriddenScheme"));
+    assert!(schemes.contains_key("TenantBearer"));
+    assert!(schemes.contains_key("TenantKey"));
+    assert!(schemes.contains_key("WebhookHmac"));
+    assert!(schemes.contains_key("SelfDocRunnerToken"));
+    assert!(schemes.contains_key("SelfDocDeviceKey"));
+    assert_eq!(schemes["SelfDocRunnerToken"]["bearerFormat"], "JWT");
+    assert_eq!(schemes["SelfDocDeviceKey"]["in"], "header");
+    assert_eq!(schemes["SelfDocDeviceKey"]["name"], "X-Device-Key");
+
+    // A. Full custom declarative middleware + global outer middleware + ProblemDetails formatting
+    let tenant_op = &spec["paths"]["/api/tenant"]["get"];
+    assert_eq!(
+        tenant_op["security"],
+        serde_json::json!([{ "TenantBearer": [], "TenantKey": [] }])
+    );
+    let tenant_params = tenant_op["parameters"].as_array().unwrap();
+    assert!(tenant_params.iter().any(|p| {
+        p["name"] == "X-Tenant-Id"
+            && p["in"] == "header"
+            && p["required"] == true
+            && p["description"] == "Target tenant identifier"
+    }));
+    assert!(tenant_params.iter().any(|p| {
+        p["name"] == "audit" && p["in"] == "query" && p["schema"]["type"] == "boolean"
+    }));
+    // 401 came from `TenantMiddlewareError` (rich RFC 9457 type), NOT overwritten by generic 401!
+    assert_eq!(
+        tenant_op["responses"]["401"]["content"]["application/problem+json"]["example"]["type"],
+        "INVALID_TENANT_TOKEN"
+    );
+    assert_eq!(
+        tenant_op["responses"]["403"]["content"]["application/problem+json"]["example"]["type"],
+        "TENANT_SUSPENDED"
+    );
+    // 423 and 502 (empty 4xx/5xx from middleware) received `ProblemDetails` body format!
+    assert_eq!(
+        tenant_op["responses"]["423"]["description"],
+        "Tenant resource locked"
+    );
+    assert_eq!(
+        tenant_op["responses"]["423"]["content"]["application/problem+json"]["schema"]["$ref"],
+        "#/components/schemas/ProblemDetails"
+    );
+    assert_eq!(
+        tenant_op["responses"]["502"]["description"],
+        "Upstream gateway failure"
+    );
+    assert_eq!(
+        tenant_op["responses"]["502"]["content"]["application/problem+json"]["schema"]["$ref"],
+        "#/components/schemas/ProblemDetails"
+    );
+    // All-response headers (`X-Trace-Id` & `X-Global-Correlation`) attached to 200, 401, 403, 423, 502
+    for status in ["200", "401", "403", "423", "502"] {
+        assert_eq!(
+            tenant_op["responses"][status]["headers"]["X-Trace-Id"]["description"],
+            "Distributed trace ID"
+        );
+        assert_eq!(
+            tenant_op["responses"][status]["headers"]["X-Global-Correlation"]["description"],
+            "Global correlation ID"
+        );
+    }
+    // Status-specific header `X-Tenant-Cache` only on 200, not 423
+    assert!(tenant_op["responses"]["200"]["headers"]["X-Tenant-Cache"].is_object());
+    assert!(tenant_op["responses"]["423"]["headers"]["X-Tenant-Cache"].is_null());
+
+    // B. `.without_middleware::<TenantContextMiddleware>()` suppresses security, params, responses, headers
+    let suppressed_op = &spec["paths"]["/api/suppressed/open"]["get"];
+    assert!(suppressed_op["security"].is_null());
+    assert!(suppressed_op["parameters"].is_null());
+    assert!(suppressed_op["responses"]["401"].is_null());
+    assert!(suppressed_op["responses"]["403"].is_null());
+    assert!(suppressed_op["responses"]["423"].is_null());
+    assert!(suppressed_op["responses"]["200"]["headers"]["X-Trace-Id"].is_null());
+    // Global outer middleware is still active
+    assert!(suppressed_op["responses"]["200"]["headers"]["X-Global-Correlation"].is_object());
+
+    // C. `no_unauthorized_response` does not add 401
+    let webhook_op = &spec["paths"]["/api/webhook"]["post"];
+    assert_eq!(
+        webhook_op["security"],
+        serde_json::json!([{ "WebhookHmac": [] }])
+    );
+    assert!(webhook_op["responses"]["401"].is_null());
+    assert_eq!(
+        webhook_op["responses"]["403"]["description"],
+        "Invalid webhook signature"
+    );
+
+    // D. Self-documented guard chain `.or().or_session().optional()` without `OpenApiConfig`
+    let runner_feed = &spec["paths"]["/api/runner-feed"]["get"];
+    assert_eq!(
+        runner_feed["security"],
+        serde_json::json!([
+            { "SelfDocRunnerToken": [] },
+            { "SelfDocDeviceKey": [] },
+            { "SessionCookie": [] },
+            {}
+        ])
+    );
+    assert!(runner_feed["responses"]["401"].is_null());
+    assert!(
+        runner_feed["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "X-Runner-Version" && p["in"] == "header")
+    );
+
+    // E. `OpenApiConfig::guard_security` takes precedence over self-documented guard security,
+    // while non-security metadata (headers) from the guard still applies!
+    let config_override = &spec["paths"]["/api/config-override"]["get"];
+    assert_eq!(
+        config_override["security"],
+        serde_json::json!([{ "ConfigOverrideScheme": [] }])
+    );
+    assert!(
+        config_override["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "X-Override-Guard-Header")
+    );
+
+    // F. Full precedence chain: route > handler > group > middleware
+    assert_eq!(
+        spec["paths"]["/api/precedence/group-wins"]["get"]["security"],
+        serde_json::json!([{ "GroupOverrideScheme": [] }])
+    );
+    assert_eq!(
+        spec["paths"]["/api/precedence/handler-public-wins"]["get"]["security"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        spec["paths"]["/api/precedence/handler-sec-wins"]["get"]["security"],
+        serde_json::json!([{ "HandlerOverrideScheme": [] }])
+    );
+    assert_eq!(
+        spec["paths"]["/api/precedence/route-wins"]["get"]["security"],
+        serde_json::json!([{ "RouteOverrideScheme": [] }])
+    );
+
+    // G. Instance-level parameterized middleware captured BOTH instances
+    let inst_params = spec["paths"]["/api/instance-headers"]["get"]["parameters"]
+        .as_array()
+        .unwrap();
+    assert!(inst_params.iter().any(|p| {
+        p["name"] == "X-Region" && p["required"] == true && p["description"] == "Deployment region"
+    }));
+    assert!(inst_params.iter().any(|p| {
+        p["name"] == "X-Workspace"
+            && p["required"] == true
+            && p["description"] == "Workspace slug"
+    }));
+
+    // H. Instance-level Throttle enrichment
+    let enriched_throttle = &spec["paths"]["/api/throttled-enriched"]["get"];
+    assert_eq!(
+        enriched_throttle["responses"]["429"]["description"],
+        "Too Many Requests"
+    );
+    assert_eq!(
+        enriched_throttle["responses"]["429"]["headers"]["Retry-After"]["example"],
+        60
+    );
+    assert_eq!(
+        enriched_throttle["responses"]["200"]["headers"]["X-RateLimit-Limit"]["example"],
+        60
+    );
+    assert!(
+        enriched_throttle["responses"]["200"]["headers"]["X-RateLimit-Limit"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("60 per minute")
+    );
+
+    // I. LimitBody group/route suppression and re-enabling
+    assert!(spec["paths"]["/api/limits-off/stream"]["post"]["responses"]["413"].is_null());
+    assert_eq!(
+        spec["paths"]["/api/limits-on/bounded"]["post"]["responses"]["413"]["description"],
+        "Content Too Large"
+    );
+
+    // J. Outer-router self-documented guard, RequireHeader (type-level fallback using config.title),
+    // and outer Throttle (type-level fallback without instance example)
+    let outer_op = &spec["paths"]["/api/outer/item"]["get"];
+    assert_eq!(
+        outer_op["security"],
+        serde_json::json!([{ "SelfDocRunnerToken": [] }])
+    );
+    assert!(outer_op["responses"]["401"].is_object());
+    let outer_params = outer_op["parameters"].as_array().unwrap();
+    assert!(outer_params.iter().any(|p| p["name"] == "X-Runner-Version"));
+    assert!(outer_params.iter().any(|p| {
+        p["name"] == "X-Required-Default"
+            && p["description"] == "Required header for Self-Doc Middleware API"
+    }));
+    assert_eq!(outer_op["responses"]["429"]["description"], "Too Many Requests");
+    assert!(outer_op["responses"]["200"]["headers"]["X-RateLimit-Limit"]["example"].is_null());
+
+    // K. Localization translates self-documented middleware strings too!
+    let es_spec = openapi_spec_for_locale(&app, "es").await.to_value().unwrap();
+    assert_eq!(
+        es_spec["components"]["securitySchemes"]["TenantBearer"]["description"],
+        "Token portador del inquilino"
+    );
+    let es_tenant = &es_spec["paths"]["/api/tenant"]["get"];
+    assert_eq!(
+        es_tenant["responses"]["423"]["description"],
+        "Recurso del inquilino bloqueado"
+    );
+    assert_eq!(
+        es_tenant["responses"]["200"]["headers"]["X-Trace-Id"]["description"],
+        "ID de traza distribuida"
+    );
+    assert!(
+        es_tenant["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "X-Tenant-Id"
+                && p["description"] == "Identificador del inquilino")
+    );
+}

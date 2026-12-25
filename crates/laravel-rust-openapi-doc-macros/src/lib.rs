@@ -2,12 +2,13 @@
 
 mod attrs;
 mod errors_derive;
+mod middleware_attr;
 mod operation_attr;
 mod resource_macro;
 mod schema_derive;
 
 use proc_macro::TokenStream;
-use syn::{DeriveInput, ItemFn, parse_macro_input};
+use syn::{DeriveInput, Item, ItemFn, parse_macro_input};
 
 /// Derive `OpenApiSchema` for structs and enums.
 ///
@@ -123,6 +124,38 @@ pub fn derive_openapi_errors(input: TokenStream) -> TokenStream {
 pub fn openapi(args: TokenStream, input: TokenStream) -> TokenStream {
     let func = parse_macro_input!(input as ItemFn);
     match operation_attr::expand(args.into(), &func) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Self-document a custom Laravel middleware (`Middleware` / `IntoMiddleware`) or
+/// `RequestGuard` directly at its definition site.
+///
+/// Can be applied in two ways:
+///
+/// 1. **Declaratively on a `struct` or `enum`** (compatible with `#[singleton]` in either order):
+///    generates both `impl OpenApiMiddleware for T` and the `inventory::submit!` registration
+///    (automatically registering the `AuthenticateVia<T>` guard-chain inspector when `T`
+///    implements `RequestGuard`).
+///
+///    Supported arguments:
+///    - `security_scheme(name = "...", bearer | bearer_jwt | basic | http("...") | api_key_header("...") | api_key_query("...") | api_key_cookie("...") | open_id_connect("...") | mutual_tls | component = "..." | ref_path = "...", description = "...", bearer_format = "...")`
+///    - `security("BearerAuth")` / `security("BearerAuth+RunnerId")` / `security("A", "B")`
+///    - `unauthorized_response = true | false` / `no_unauthorized_response`
+///    - `header(...)`, `query(...)`, `cookie(...)`, `parameter(...)`
+///    - `response(...)`
+///    - `response_header(name = "...", ...)` (attaches to all inline responses) or
+///      `response_header(status = 429, name = "...", ...)` (attaches to a specific status)
+///    - `errors(MyError, OtherError)` / `error = MyError`
+///
+/// 2. **On a manual `impl OpenApiMiddleware for MyMiddleware { ... }` block** (with no arguments):
+///    keeps the manual implementation unchanged and submits the `inventory` registration
+///    (including automatic `RequestGuard` chain inspection and instance-level inspection).
+#[proc_macro_attribute]
+pub fn openapi_middleware(args: TokenStream, input: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(input as Item);
+    match middleware_attr::expand(args.into(), &item) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }

@@ -97,7 +97,7 @@ Without any extra attributes, `laravel-rust-openapi-doc` derives paths, paramete
 
 | Middleware / Modifier | Inferred OpenAPI Output |
 | --- | --- |
-| `Throttle` | `429` (with `Retry-After`) + `X-RateLimit-Limit` / `X-RateLimit-Remaining` headers on every response |
+| `Throttle` | `429` (with `Retry-After`) + `X-RateLimit-Limit` / `X-RateLimit-Remaining` headers on every response (enriched with limit & window examples when passed to `.openapi().middleware(...)`) |
 | `RequireVerifiedEmail` | `403` (`Email address is not verified`) |
 | `ValidateSignature` / `ValidateSignature::ignore(...)` | Required `signature` + optional `expires` query params + `403` |
 | `LimitBody` / `LimitUploads` | `413` (suppressed by `LimitBody::none()` / `LimitUploads::none()`) |
@@ -105,6 +105,7 @@ Without any extra attributes, `laravel-rust-openapi-doc` derives paths, paramete
 | `RequireFeature` | `400` (`Required feature is not active`) |
 | `.precognitive()` | Optional `Precognition` / `Precognition-Validate-Only` headers + `204` (`Precognition-Success` header) |
 | `LocalizeMiddleware` / `.localized()` | Optional `Accept-Language` request header (with default & supported locale examples) + `Content-Language` response header on every response (see [Localization](localization.md)) |
+| Custom `#[openapi_middleware(...)]` / `OpenApiMiddleware` | Self-documented security schemes/requirements, parameters, responses, `OpenApiErrors`, and per-status or all-response headers (see [Self-Documenting Middleware & Request Guards](middleware.md)) |
 
 ## Optional Route Parameters & Redirects
 

@@ -26,6 +26,7 @@ use serde_json::Value;
 use crate::errors::{OpenApiErrorVariant, OpenApiErrors, ProblemJsonMiddleware};
 use crate::handler::{OpenApiHandler, OperationDraft};
 use crate::localization::LocalizeMiddleware;
+use crate::middleware::{MiddlewareInstanceDoc, inspect_registered_middleware_instance};
 use crate::schema::{OpenApiSchema, SchemaRegistry};
 use crate::security::{
     AuthGuardChain, GuardInspector, SecurityRequirement, inspect_authenticate_via_ref,
@@ -84,6 +85,12 @@ pub struct RecordedRoute {
     pub local_middleware: Vec<String>,
     /// Inspected `AuthenticateVia<G>` guard chains attached on/inside the `.openapi()` group or route.
     pub auth_chains: Vec<AuthGuardChain>,
+    /// Instance-specific middleware documentation captured from `.openapi().middleware(m)` /
+    /// `OpenApiRoute::middleware(m)`.
+    pub(crate) middleware_instances: Vec<(String, MiddlewareInstanceDoc)>,
+    /// Middleware type names whose documentation was suppressed by an instance (such as
+    /// `LimitBody::none()`).
+    pub(crate) suppressed_middleware: Vec<String>,
     /// Middleware type names excluded via `.without_middleware::<M>()` inside `.openapi()`.
     pub excluded_middleware: Vec<String>,
     /// Whether `.precognitive()` was enabled on this route or its enclosing `.openapi()` group.
@@ -133,7 +140,9 @@ pub struct RouteOverrides {
     pub route_tags: Vec<String>,
     /// Whether marked deprecated.
     pub deprecated: Option<bool>,
-    /// Explicit security requirements (`Some(vec![])` marks the route explicitly public).
+    /// Group-level explicit security requirements (`Some(vec![])` marks the group public).
+    pub group_security: Option<Vec<SecurityRequirement>>,
+    /// Route-level explicit security requirements (`Some(vec![])` marks the route explicitly public).
     pub security: Option<Vec<SecurityRequirement>>,
     /// Explicit group-level server overrides inherited by this route.
     pub group_servers: Vec<Server>,
@@ -204,6 +213,7 @@ impl OpenApiCollector {
         self.guard_inspectors
             .iter()
             .find_map(|inspector| inspector(middleware))
+            .or_else(|| crate::middleware::inspect_registered_guard(middleware))
     }
 
     /// Push a recorded route and return its index for chained route-level overrides.
@@ -228,10 +238,17 @@ impl OpenApiCollector {
         index: usize,
         middleware_name: String,
         auth_chain: Option<AuthGuardChain>,
+        instance_doc: Option<MiddlewareInstanceDoc>,
         middleware_any: &dyn Any,
     ) {
         let mut guard = self.routes.lock().expect("openapi collector poisoned");
         if let Some(entry) = guard.get_mut(index) {
+            record_middleware_instance_state(
+                &mut entry.middleware_instances,
+                &mut entry.suppressed_middleware,
+                &middleware_name,
+                instance_doc,
+            );
             entry.local_middleware.push(middleware_name);
             entry.disabled_limits.record_middleware(middleware_any);
             if let Some(chain) = auth_chain {
@@ -306,6 +323,8 @@ pub(crate) struct GroupMeta {
     pub(crate) domain: Option<String>,
     pub(crate) middleware: Vec<String>,
     pub(crate) auth_chains: Vec<AuthGuardChain>,
+    pub(crate) middleware_instances: Vec<(String, MiddlewareInstanceDoc)>,
+    pub(crate) suppressed_middleware: Vec<String>,
     pub(crate) excluded_middleware: Vec<String>,
     pub(crate) precognitive: bool,
     pub(crate) disabled_limits: DisabledLimits,
@@ -471,11 +490,19 @@ impl<'a> OpenApiGroup<'a> {
     /// To capture an unregistered guard chain without registering it in config, use
     /// [`Self::authenticate`].
     pub fn middleware<M: IntoMiddleware + 'static>(mut self, middleware: M) -> Self {
+        let mw_name = type_name::<M>().to_owned();
         if let Some(chain) = self.collector.inspect_middleware(&middleware) {
             self.meta.auth_chains.push(chain);
         }
+        let instance_doc = inspect_registered_middleware_instance(TypeId::of::<M>(), &middleware);
+        record_middleware_instance_state(
+            &mut self.meta.middleware_instances,
+            &mut self.meta.suppressed_middleware,
+            &mw_name,
+            instance_doc,
+        );
         self.meta.disabled_limits.record_middleware(&middleware);
-        self.meta.middleware.push(type_name::<M>().to_owned());
+        self.meta.middleware.push(mw_name);
         let target = match self.target {
             GroupTarget::Router(router) => {
                 GroupTarget::RouteGroup(Box::new(router.middleware(middleware)))
@@ -794,6 +821,8 @@ impl OpenApiRouter<'_> {
             local_domain: self.meta.domain.clone(),
             local_middleware: self.meta.middleware.clone(),
             auth_chains: self.meta.auth_chains.clone(),
+            middleware_instances: self.meta.middleware_instances.clone(),
+            suppressed_middleware: self.meta.suppressed_middleware.clone(),
             excluded_middleware: self.meta.excluded_middleware.clone(),
             precognitive: self.meta.precognitive,
             disabled_limits: self.meta.disabled_limits,
@@ -801,7 +830,7 @@ impl OpenApiRouter<'_> {
             overrides: RouteOverrides {
                 group_tags: self.meta.tags.clone(),
                 deprecated: self.meta.deprecated,
-                security: self.meta.security.clone(),
+                group_security: self.meta.security.clone(),
                 group_servers: self.meta.servers.clone(),
                 group_parameters: self.meta.parameters.clone(),
                 group_errors: self.meta.errors.clone(),
@@ -1100,6 +1129,8 @@ impl OpenApiRouter<'_> {
             local_domain: self.meta.domain.clone(),
             local_middleware: self.meta.middleware.clone(),
             auth_chains: self.meta.auth_chains.clone(),
+            middleware_instances: self.meta.middleware_instances.clone(),
+            suppressed_middleware: self.meta.suppressed_middleware.clone(),
             excluded_middleware: self.meta.excluded_middleware.clone(),
             precognitive: self.meta.precognitive,
             disabled_limits: self.meta.disabled_limits,
@@ -1107,7 +1138,7 @@ impl OpenApiRouter<'_> {
             overrides: RouteOverrides {
                 group_tags: self.meta.tags.clone(),
                 deprecated: self.meta.deprecated,
-                security: self.meta.security.clone(),
+                group_security: self.meta.security.clone(),
                 group_servers: self.meta.servers.clone(),
                 group_parameters: self.meta.parameters.clone(),
                 group_errors: self.meta.errors.clone(),
@@ -1149,10 +1180,12 @@ impl OpenApiRoute<'_> {
     /// [`Self::authenticate`].
     pub fn middleware<M: IntoMiddleware + 'static>(&mut self, middleware: M) -> &mut Self {
         let auth_chain = self.collector.inspect_middleware(&middleware);
+        let instance_doc = inspect_registered_middleware_instance(TypeId::of::<M>(), &middleware);
         self.collector.push_route_middleware(
             self.record_index,
             type_name::<M>().to_owned(),
             auth_chain,
+            instance_doc,
             &middleware,
         );
         self.route.middleware(middleware);
@@ -1168,6 +1201,7 @@ impl OpenApiRoute<'_> {
             self.record_index,
             type_name::<AuthenticateVia<G>>().to_owned(),
             auth_chain,
+            None,
             &auth,
         );
         self.route.middleware(auth);
@@ -1797,6 +1831,31 @@ impl OpenApiRoute<'_> {
                     .response("200", ResponseSpec::empty("Callback received")),
             )
         })
+    }
+}
+
+/// Update instance-level middleware documentation and suppression state (closest instance wins
+/// for suppression).
+pub(crate) fn record_middleware_instance_state(
+    instances: &mut Vec<(String, MiddlewareInstanceDoc)>,
+    suppressed: &mut Vec<String>,
+    middleware_name: &str,
+    instance_doc: Option<MiddlewareInstanceDoc>,
+) {
+    match instance_doc {
+        Some(doc) if doc.is_suppressed() => {
+            instances.retain(|(name, _)| name != middleware_name);
+            if !suppressed.iter().any(|name| name == middleware_name) {
+                suppressed.push(middleware_name.to_owned());
+            }
+        }
+        Some(doc) => {
+            suppressed.retain(|name| name != middleware_name);
+            instances.push((middleware_name.to_owned(), doc));
+        }
+        None => {
+            suppressed.retain(|name| name != middleware_name);
+        }
     }
 }
 

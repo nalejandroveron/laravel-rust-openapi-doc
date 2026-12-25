@@ -8,6 +8,12 @@ use laravel::routing::{RouteInfo, RouteTable};
 use serde_json::{Value, json};
 
 use crate::config::{ErrorResponseFormat, OpenApiConfig};
+use crate::errors::OpenApiErrorVariant;
+use crate::middleware::{
+    MiddlewareDocContext, MiddlewareInstanceDoc, describe_localize,
+    describe_precognitive_requests, find_entries_for_guard, find_entries_for_middleware,
+    matches_short_name,
+};
 use crate::registry::find_handler_annotation;
 use crate::routing::{ExampleMutation, OpenApiCollector, RecordedRoute, join_uri};
 use crate::schema::SchemaRegistry;
@@ -15,7 +21,8 @@ use crate::security::{AuthGuardChain, SecurityRequirement};
 use crate::spec::{
     CallbackSpec, Components, HeaderSpec, Info, LinkSpec, MediaTypeSpec, OPENAPI_VERSION,
     OpenApiSpec, OperationSpec, ParameterLocation, ParameterSpec, PathItem, RefOr, RequestBodySpec,
-    ResponseSpec, Server, ServerVariable, normalize_extension_key, supports_encoding_media_type,
+    ResponseSpec, SecuritySchemeSpec, Server, ServerVariable, normalize_extension_key,
+    supports_encoding_media_type,
 };
 
 /// Build a complete OpenAPI 3.1.0 specification from the application's configuration, collected
@@ -44,6 +51,9 @@ pub(crate) fn build_openapi_spec_raw(
     let mut schemas = SchemaRegistry::new();
     let mut paths: IndexMap<String, PathItem> = IndexMap::new();
     let mut used_operation_ids: HashSet<String> = HashSet::new();
+    let mut candidate_security_schemes: IndexMap<String, (RefOr<SecuritySchemeSpec>, bool)> =
+        IndexMap::new();
+    let mut referenced_security_schemes: HashSet<String> = HashSet::new();
 
     let table_entries: Vec<&RouteInfo> = route_table.map_or_default(|table| table.iter().collect());
     let mut matched_table_indices: HashSet<usize> = HashSet::new();
@@ -84,6 +94,15 @@ pub(crate) fn build_openapi_spec_raw(
 
                     let mut draft = (record.describe)(&mut schemas);
 
+                    // Evaluate all active self-documented middlewares and guards (plus
+                    // `config.accept_language` / `record.precognitive` fallbacks).
+                    let resolved_middlewares = resolve_active_middlewares(
+                        config,
+                        &mut schemas,
+                        record,
+                        &effective_middleware,
+                    );
+
                     // Extract metadata for any `.domain(...)` template variables before stripping
                     // domain parameters from URI path parameters.
                     let inferred_domain_variables =
@@ -101,7 +120,8 @@ pub(crate) fn build_openapi_spec_raw(
                     );
 
                     // Merge explicit parameters in precedence order:
-                    // group `.parameter(...)` < handler `#[openapi(parameter(...))]` < route `.parameter(...)`.
+                    // middleware defaults < extractor/group `.parameter(...)` < handler
+                    // `#[openapi(parameter(...))]` < route `.parameter(...)`.
                     let mut parameters: Vec<RefOr<ParameterSpec>> =
                         draft.parameters.into_iter().map(RefOr::Item).collect();
                     for builder in &record.overrides.group_parameters {
@@ -116,6 +136,15 @@ pub(crate) fn build_openapi_spec_raw(
                     for builder in &record.overrides.route_parameters {
                         let param = builder(&mut schemas);
                         upsert_parameter(&mut parameters, param, omitted_params);
+                    }
+                    for doc in resolved_middlewares.all_docs() {
+                        for param in &doc.parameters {
+                            push_ref_or_parameter_if_absent(
+                                &mut parameters,
+                                param.clone(),
+                                omitted_params,
+                            );
+                        }
                     }
 
                     // Merge handler `#[openapi(request_body(...))]` and route-level request body
@@ -172,10 +201,15 @@ pub(crate) fn build_openapi_spec_raw(
                         .map(|(status, resp)| (status, RefOr::Item(resp)))
                         .collect();
 
-                    // Merge `OpenApiErrors` variants from concrete `Result<T, E>` return types,
-                    // enclosing groups (`.errors::<E>()`), handler `#[openapi(errors(...))]`, and
-                    // route `.errors::<E>()`, deduplicated by `(status, error_type, detail)`.
-                    let mut error_variants = draft.error_variants;
+                    // Merge `OpenApiErrors` variants from active middlewares/guards, concrete
+                    // `Result<T, E>` return types, enclosing groups (`.errors::<E>()`), handler
+                    // `#[openapi(errors(...))]`, and route `.errors::<E>()`, deduplicated by
+                    // `(status, error_type, detail)`.
+                    let mut error_variants = Vec::new();
+                    for doc in resolved_middlewares.all_docs() {
+                        error_variants.extend(doc.errors.iter().cloned());
+                    }
+                    error_variants.extend(draft.error_variants);
                     for builder in &record.overrides.group_errors {
                         error_variants.extend(builder());
                     }
@@ -277,29 +311,55 @@ pub(crate) fn build_openapi_spec_raw(
                         .deprecated
                         .or_else(|| annotation.and_then(|a| a.deprecated.then_some(true)));
 
+                    // Merge middleware-declared responses without overriding explicit handler or
+                    // route responses (runs before `resolve_security` so middleware-declared `401`
+                    // responses take precedence over the generic `"Unauthenticated"` fallback).
+                    for doc in resolved_middlewares.all_docs() {
+                        for (status, resp) in &doc.responses {
+                            responses
+                                .entry(status.clone())
+                                .or_insert_with(|| resp.clone());
+                        }
+                    }
+
                     // Resolve security requirements.
                     let security = resolve_security(
                         config,
                         record,
                         annotation,
-                        &effective_middleware,
+                        &resolved_middlewares,
                         draft.requires_auth,
                         &mut responses,
                     );
 
-                    // Infer responses, headers, and parameters from built-in Laravel middleware
-                    // (Throttle, RequireVerifiedEmail, ValidateSignature, LimitBody/LimitUploads,
-                    // Timeout, RequireFeature, LocalizeMiddleware, and `.precognitive()`). Runs
-                    // after `resolve_security` so `Throttle` / `LocalizeMiddleware` headers also
-                    // attach to `401`, and uses `or_insert` so explicit annotation/route responses
-                    // and headers take precedence.
-                    apply_builtin_middleware_inference(
-                        config,
-                        &mut parameters,
-                        &mut responses,
-                        record,
-                        &effective_middleware,
-                    );
+                    // Record candidate security schemes declared by active middlewares/guards and
+                    // which security scheme names are referenced by this operation.
+                    for doc in resolved_middlewares.all_docs() {
+                        let declares_security = !doc.security.is_empty();
+                        for (name, scheme) in &doc.security_schemes {
+                            candidate_security_schemes
+                                .entry(name.clone())
+                                .and_modify(|(_, requires_ref)| {
+                                    if !declares_security {
+                                        *requires_ref = false;
+                                    }
+                                })
+                                .or_insert_with(|| (scheme.clone(), declares_security));
+                        }
+                    }
+                    if let Some(reqs) = &security {
+                        for req in reqs {
+                            for scheme_name in req.keys() {
+                                referenced_security_schemes.insert(scheme_name.clone());
+                            }
+                        }
+                    }
+
+                    // Attach middleware response headers (status-specific and cross-cutting
+                    // all-response headers such as `X-RateLimit-*` and `Content-Language`). Runs
+                    // after `resolve_security` so headers also attach to `401`, and uses
+                    // `or_insert` so explicit annotation/route headers take precedence.
+                    apply_middleware_response_headers(&resolved_middlewares, &mut responses);
 
                     // Populate standard JSON / Problem Details error schema on inferred `4xx`/`5xx`
                     // responses that do not already declare a response body.
@@ -464,12 +524,24 @@ pub(crate) fn build_openapi_spec_raw(
         component_schemas.insert(name.clone(), value);
     }
 
-    let global_security = config
+    let global_security: Vec<IndexMap<String, Vec<String>>> = config
         .global_security
         .iter()
         .cloned()
         .map(SecurityRequirement::into_map)
         .collect();
+    for req in &global_security {
+        for scheme_name in req.keys() {
+            referenced_security_schemes.insert(scheme_name.clone());
+        }
+    }
+
+    let mut security_schemes = config.security_schemes.clone();
+    for (name, (scheme, requires_reference)) in candidate_security_schemes {
+        if !requires_reference || referenced_security_schemes.contains(&name) {
+            security_schemes.entry(name).or_insert(scheme);
+        }
+    }
 
     OpenApiSpec {
         openapi: OPENAPI_VERSION.to_owned(),
@@ -494,7 +566,7 @@ pub(crate) fn build_openapi_spec_raw(
             examples: config.component_examples.clone(),
             request_bodies: component_request_bodies,
             headers: component_headers,
-            security_schemes: config.security_schemes.clone(),
+            security_schemes,
             links: component_links,
             callbacks: component_callbacks,
             path_items: component_path_items,
@@ -692,15 +764,216 @@ fn collect_effective_middleware(
         .collect()
 }
 
+struct EvaluatedMiddlewareDoc {
+    security_schemes: IndexMap<String, RefOr<SecuritySchemeSpec>>,
+    security: Vec<SecurityRequirement>,
+    adds_unauthorized_response: bool,
+    parameters: Vec<RefOr<ParameterSpec>>,
+    responses: IndexMap<String, RefOr<ResponseSpec>>,
+    errors: Vec<OpenApiErrorVariant>,
+    all_response_headers: IndexMap<String, RefOr<HeaderSpec>>,
+    status_response_headers: Vec<(String, String, RefOr<HeaderSpec>)>,
+}
+
+impl EvaluatedMiddlewareDoc {
+    fn from_context(ctx: MiddlewareDocContext<'_>) -> Self {
+        let adds_unauthorized_response = ctx.should_add_unauthorized_response();
+        Self {
+            security_schemes: ctx.security_schemes,
+            security: ctx.security,
+            adds_unauthorized_response,
+            parameters: ctx.parameters,
+            responses: ctx.responses,
+            errors: ctx.errors,
+            all_response_headers: ctx.all_response_headers,
+            status_response_headers: ctx.status_response_headers,
+        }
+    }
+}
+
+enum ActiveMiddlewareItem<'a> {
+    GuardChain {
+        middleware_name: &'a str,
+        chain: &'a AuthGuardChain,
+        guard_docs: Vec<EvaluatedMiddlewareDoc>,
+        session_doc: Option<EvaluatedMiddlewareDoc>,
+    },
+    Single {
+        middleware_name: &'a str,
+        doc: EvaluatedMiddlewareDoc,
+    },
+}
+
+struct ResolvedMiddlewares<'a> {
+    items: Vec<ActiveMiddlewareItem<'a>>,
+    extra_docs: Vec<EvaluatedMiddlewareDoc>,
+}
+
+impl ResolvedMiddlewares<'_> {
+    fn all_docs(&self) -> Vec<&EvaluatedMiddlewareDoc> {
+        let mut docs = Vec::new();
+        for item in &self.items {
+            match item {
+                ActiveMiddlewareItem::GuardChain {
+                    guard_docs,
+                    session_doc,
+                    ..
+                } => {
+                    docs.extend(guard_docs.iter());
+                    if let Some(sdoc) = session_doc {
+                        docs.push(sdoc);
+                    }
+                }
+                ActiveMiddlewareItem::Single { doc, .. } => docs.push(doc),
+            }
+        }
+        docs.extend(self.extra_docs.iter());
+        docs
+    }
+}
+
+fn evaluate_doc(
+    config: &OpenApiConfig,
+    schemas: &mut SchemaRegistry,
+    describe: impl FnOnce(&mut MiddlewareDocContext<'_>),
+) -> EvaluatedMiddlewareDoc {
+    let mut ctx = MiddlewareDocContext::new(config, schemas);
+    describe(&mut ctx);
+    EvaluatedMiddlewareDoc::from_context(ctx)
+}
+
+fn is_suppressed_middleware(mw: &str, record: &RecordedRoute) -> bool {
+    record.suppressed_middleware.iter().any(|s| s == mw)
+        || (record.disabled_limits.body && matches_short_name(mw, "LimitBody"))
+        || (record.disabled_limits.uploads && matches_short_name(mw, "LimitUploads"))
+        || (record.disabled_limits.timeout && matches_short_name(mw, "Timeout"))
+}
+
+fn resolve_active_middlewares<'a>(
+    config: &OpenApiConfig,
+    schemas: &mut SchemaRegistry,
+    record: &'a RecordedRoute,
+    middleware: &'a [String],
+) -> ResolvedMiddlewares<'a> {
+    let mut chains_by_name: IndexMap<&str, VecDeque<&AuthGuardChain>> = IndexMap::new();
+    for chain in &record.auth_chains {
+        chains_by_name
+            .entry(chain.middleware_name.as_str())
+            .or_default()
+            .push_back(chain);
+    }
+
+    let mut instances_by_name: IndexMap<&str, VecDeque<&MiddlewareInstanceDoc>> = IndexMap::new();
+    for (mw_name, doc) in &record.middleware_instances {
+        instances_by_name
+            .entry(mw_name.as_str())
+            .or_default()
+            .push_back(doc);
+    }
+
+    let session_mw_name = std::any::type_name::<laravel::auth::Authenticate>();
+    let mut items = Vec::with_capacity(middleware.len());
+    let mut saw_localize = false;
+    let mut saw_precognitive = false;
+
+    for mw in middleware {
+        if matches_short_name(mw, "LocalizeMiddleware") {
+            saw_localize = true;
+        }
+        if matches_short_name(mw, "HandlePrecognitiveRequests") {
+            saw_precognitive = true;
+        }
+        if is_suppressed_middleware(mw, record) {
+            continue;
+        }
+
+        if let Some(chain) = chains_by_name
+            .get_mut(mw.as_str())
+            .and_then(VecDeque::pop_front)
+        {
+            let guard_docs = chain
+                .guards
+                .iter()
+                .map(|guard_name| {
+                    let entries = find_entries_for_guard(guard_name);
+                    evaluate_doc(config, schemas, |ctx| {
+                        for entry in entries {
+                            (entry.describe)(ctx);
+                        }
+                    })
+                })
+                .collect();
+
+            let session_doc = chain.session.then(|| {
+                let entries = find_entries_for_middleware(session_mw_name);
+                evaluate_doc(config, schemas, |ctx| {
+                    for entry in entries {
+                        (entry.describe)(ctx);
+                    }
+                })
+            });
+
+            items.push(ActiveMiddlewareItem::GuardChain {
+                middleware_name: mw.as_str(),
+                chain,
+                guard_docs,
+                session_doc,
+            });
+        } else if let Some(instance_doc) = instances_by_name
+            .get_mut(mw.as_str())
+            .and_then(VecDeque::pop_front)
+        {
+            let doc = evaluate_doc(config, schemas, |ctx| {
+                instance_doc.apply(ctx);
+            });
+            items.push(ActiveMiddlewareItem::Single {
+                middleware_name: mw.as_str(),
+                doc,
+            });
+        } else {
+            let entries = find_entries_for_middleware(mw);
+            let doc = evaluate_doc(config, schemas, |ctx| {
+                for entry in entries {
+                    (entry.describe)(ctx);
+                }
+            });
+            items.push(ActiveMiddlewareItem::Single {
+                middleware_name: mw.as_str(),
+                doc,
+            });
+        }
+    }
+
+    let mut extra_docs = Vec::new();
+    if record.precognitive && !saw_precognitive {
+        extra_docs.push(evaluate_doc(config, schemas, describe_precognitive_requests));
+    }
+    if config.accept_language && !saw_localize {
+        extra_docs.push(evaluate_doc(config, schemas, describe_localize));
+    }
+
+    ResolvedMiddlewares { items, extra_docs }
+}
+
+fn push_unique_requirement(
+    matched_reqs: &mut Vec<IndexMap<String, Vec<String>>>,
+    req: &SecurityRequirement,
+) {
+    let map = req.clone().into_map();
+    if !matched_reqs.contains(&map) {
+        matched_reqs.push(map);
+    }
+}
+
 fn resolve_security(
     config: &OpenApiConfig,
     record: &RecordedRoute,
     annotation: Option<&crate::registry::HandlerAnnotation>,
-    middleware: &[String],
+    resolved_middlewares: &ResolvedMiddlewares<'_>,
     requires_auth: bool,
     responses: &mut IndexMap<String, RefOr<ResponseSpec>>,
 ) -> Option<Vec<IndexMap<String, Vec<String>>>> {
-    // 1. Explicit route/group override (`.public()` or `.security(...)`).
+    // 1. Explicit route override (`.public()` or `.security(...)`).
     if let Some(override_sec) = &record.overrides.security {
         let allows_anonymous =
             override_sec.is_empty() || override_sec.iter().any(SecurityRequirement::is_empty);
@@ -736,82 +1009,131 @@ fn resolve_security(
         }
     }
 
-    // 3. Configured middleware-to-security rules & inspected `AuthenticateVia` guard chains.
-    let mut chains_by_name: IndexMap<&str, VecDeque<&AuthGuardChain>> = IndexMap::new();
-    for chain in &record.auth_chains {
-        chains_by_name
-            .entry(chain.middleware_name.as_str())
-            .or_default()
-            .push_back(chain);
+    // 3. Explicit group override (`.public()` or `.security(...)`).
+    if let Some(group_sec) = &record.overrides.group_security {
+        let allows_anonymous =
+            group_sec.is_empty() || group_sec.iter().any(SecurityRequirement::is_empty);
+        if !allows_anonymous {
+            responses
+                .entry("401".to_owned())
+                .or_insert_with(|| RefOr::Item(ResponseSpec::empty("Unauthenticated")));
+        }
+        return Some(
+            group_sec
+                .iter()
+                .cloned()
+                .map(SecurityRequirement::into_map)
+                .collect(),
+        );
     }
 
+    // 4. Configured `OpenApiConfig` middleware/guard rules (higher precedence) and self-documented
+    // `OpenApiMiddleware` descriptors (lower precedence), including inspected `AuthenticateVia`
+    // guard chains.
     let mut matched_reqs: Vec<IndexMap<String, Vec<String>>> = Vec::new();
     let mut adds_401 = false;
     let mut has_required_auth = requires_auth;
     let mut has_optional_auth = false;
     let session_mw_name = std::any::type_name::<laravel::auth::Authenticate>();
 
-    for mw in middleware {
-        if let Some(chain) = chains_by_name
-            .get_mut(mw.as_str())
-            .and_then(VecDeque::pop_front)
-        {
-            for (idx, guard_name) in chain.guards.iter().enumerate() {
-                for rule in &config.middleware_security {
-                    if rule.matches(guard_name) || (idx == 0 && rule.matches(mw)) {
-                        for req in &rule.requirements {
-                            let map = req.clone().into_map();
-                            if !matched_reqs.contains(&map) {
-                                matched_reqs.push(map);
+    for item in &resolved_middlewares.items {
+        match item {
+            ActiveMiddlewareItem::GuardChain {
+                middleware_name,
+                chain,
+                guard_docs,
+                session_doc,
+            } => {
+                for (idx, (guard_name, guard_doc)) in
+                    chain.guards.iter().zip(guard_docs.iter()).enumerate()
+                {
+                    let mut matched_config_rule = false;
+                    for rule in &config.middleware_security {
+                        if rule.matches(guard_name) || (idx == 0 && rule.matches(middleware_name)) {
+                            matched_config_rule = true;
+                            for req in &rule.requirements {
+                                push_unique_requirement(&mut matched_reqs, req);
+                            }
+                            if rule.adds_unauthorized_response && !chain.optional {
+                                adds_401 = true;
                             }
                         }
-                        if rule.adds_unauthorized_response && !chain.optional {
+                    }
+
+                    if !matched_config_rule && !guard_doc.security.is_empty() {
+                        for req in &guard_doc.security {
+                            push_unique_requirement(&mut matched_reqs, req);
+                        }
+                        if guard_doc.adds_unauthorized_response && !chain.optional {
                             adds_401 = true;
                         }
                     }
                 }
-            }
 
-            if chain.session {
-                for rule in &config.middleware_security {
-                    if rule.matches(session_mw_name) {
-                        for req in &rule.requirements {
-                            let map = req.clone().into_map();
-                            if !matched_reqs.contains(&map) {
-                                matched_reqs.push(map);
+                if chain.session {
+                    let mut matched_session_rule = false;
+                    for rule in &config.middleware_security {
+                        if rule.matches(session_mw_name) {
+                            matched_session_rule = true;
+                            for req in &rule.requirements {
+                                push_unique_requirement(&mut matched_reqs, req);
+                            }
+                            if rule.adds_unauthorized_response && !chain.optional {
+                                adds_401 = true;
                             }
                         }
-                        if rule.adds_unauthorized_response && !chain.optional {
+                    }
+                    if !matched_session_rule
+                        && let Some(sdoc) = session_doc
+                        && !sdoc.security.is_empty()
+                    {
+                        for req in &sdoc.security {
+                            push_unique_requirement(&mut matched_reqs, req);
+                        }
+                        if sdoc.adds_unauthorized_response && !chain.optional {
                             adds_401 = true;
                         }
                     }
                 }
-            }
 
-            if chain.optional {
-                has_optional_auth = true;
-            } else {
-                has_required_auth = true;
+                if chain.optional {
+                    has_optional_auth = true;
+                } else {
+                    has_required_auth = true;
+                }
             }
-        } else {
-            let mut matched_rule = false;
-            for rule in &config.middleware_security {
-                if rule.matches(mw) {
+            ActiveMiddlewareItem::Single {
+                middleware_name,
+                doc,
+            } => {
+                let mut matched_rule = false;
+                for rule in &config.middleware_security {
+                    if rule.matches(middleware_name) {
+                        matched_rule = true;
+                        for req in &rule.requirements {
+                            push_unique_requirement(&mut matched_reqs, req);
+                        }
+                        if rule.adds_unauthorized_response {
+                            adds_401 = true;
+                            has_required_auth = true;
+                        }
+                    }
+                }
+
+                if !matched_rule && !doc.security.is_empty() {
                     matched_rule = true;
-                    for req in &rule.requirements {
-                        let map = req.clone().into_map();
-                        if !matched_reqs.contains(&map) {
-                            matched_reqs.push(map);
-                        }
+                    for req in &doc.security {
+                        push_unique_requirement(&mut matched_reqs, req);
                     }
-                    if rule.adds_unauthorized_response {
+                    if doc.adds_unauthorized_response {
                         adds_401 = true;
                         has_required_auth = true;
                     }
                 }
-            }
-            if !matched_rule && is_authenticate_middleware(mw) {
-                has_required_auth = true;
+
+                if !matched_rule && is_authenticate_middleware(middleware_name) {
+                    has_required_auth = true;
+                }
             }
         }
     }
@@ -830,7 +1152,7 @@ fn resolve_security(
         return Some(matched_reqs);
     }
 
-    // 4. Fallback auth detection (Authenticated<U> or Laravel's Authenticate / AuthenticateVia middleware).
+    // 5. Fallback auth detection (Authenticated<U> or Laravel's Authenticate / AuthenticateVia middleware).
     if has_required_auth {
         responses
             .entry("401".to_owned())
@@ -868,229 +1190,66 @@ fn is_authenticate_middleware(mw: &str) -> bool {
         || trimmed.contains("::AuthenticateVia<")
 }
 
-fn matches_middleware_name(mw: &str, short_name: &str) -> bool {
-    let trimmed = mw.trim();
-    trimmed == short_name
-        || trimmed
-            .strip_suffix(short_name)
-            .is_some_and(|prefix| prefix.ends_with("::"))
-}
-
-fn matches_generic_middleware(mw: &str, short_name: &str) -> bool {
-    let trimmed = mw.trim();
-    let generic_prefix = format!("{short_name}<");
-    trimmed.starts_with(&generic_prefix) || trimmed.contains(&format!("::{generic_prefix}"))
-}
-
-fn push_parameter_if_absent(parameters: &mut Vec<RefOr<ParameterSpec>>, param: ParameterSpec) {
-    let duplicate = parameters.iter().any(|existing| {
-        existing.as_item().is_some_and(|existing| {
-            existing.location == param.location
-                && if param.location == ParameterLocation::Header {
-                    existing.name.eq_ignore_ascii_case(&param.name)
-                } else {
-                    existing.name == param.name
-                }
-        })
-    });
-    if !duplicate {
-        parameters.push(RefOr::Item(param));
-    }
-}
-
-fn apply_builtin_middleware_inference(
-    config: &OpenApiConfig,
+fn push_ref_or_parameter_if_absent(
     parameters: &mut Vec<RefOr<ParameterSpec>>,
-    responses: &mut IndexMap<String, RefOr<ResponseSpec>>,
-    record: &RecordedRoute,
-    middleware: &[String],
+    param: RefOr<ParameterSpec>,
+    omitted_params: &[String],
 ) {
-    let mut has_throttle = false;
-    let mut has_verified_email = false;
-    let mut has_validate_signature = false;
-    let mut has_body_limit = false;
-    let mut has_upload_limit = false;
-    let mut has_timeout = false;
-    let mut has_require_feature = false;
-    let mut has_localize = config.accept_language;
-    let mut is_precognitive = record.precognitive;
-
-    for mw in middleware {
-        if matches_middleware_name(mw, "Throttle") {
-            has_throttle = true;
+    match &param {
+        RefOr::Item(spec) => {
+            if spec.location == ParameterLocation::Path
+                && omitted_params.iter().any(|omitted| omitted == &spec.name)
+            {
+                return;
+            }
+            let duplicate = parameters.iter().any(|existing| {
+                existing.as_item().is_some_and(|existing| {
+                    existing.location == spec.location
+                        && if spec.location == ParameterLocation::Header {
+                            existing.name.eq_ignore_ascii_case(&spec.name)
+                        } else {
+                            existing.name == spec.name
+                        }
+                })
+            });
+            if !duplicate {
+                parameters.push(param);
+            }
         }
-        if matches_middleware_name(mw, "RequireVerifiedEmail") {
-            has_verified_email = true;
-        }
-        if matches_middleware_name(mw, "ValidateSignature")
-            || matches_middleware_name(mw, "ValidateSignatureIgnoring")
-        {
-            has_validate_signature = true;
-        }
-        if matches_middleware_name(mw, "LimitBody") {
-            has_body_limit = true;
-        }
-        if matches_middleware_name(mw, "LimitUploads") {
-            has_upload_limit = true;
-        }
-        if matches_middleware_name(mw, "Timeout") {
-            has_timeout = true;
-        }
-        if matches_generic_middleware(mw, "RequireFeature") {
-            has_require_feature = true;
-        }
-        if matches_middleware_name(mw, "LocalizeMiddleware") {
-            has_localize = true;
-        }
-        if matches_middleware_name(mw, "HandlePrecognitiveRequests") {
-            is_precognitive = true;
+        RefOr::Ref(reference) => {
+            let duplicate = parameters.iter().any(|existing| {
+                matches!(existing, RefOr::Ref(existing_ref) if existing_ref.ref_path == reference.ref_path)
+            });
+            if !duplicate {
+                parameters.push(param);
+            }
         }
     }
+}
 
-    if has_verified_email {
-        responses
-            .entry("403".to_owned())
-            .or_insert_with(|| RefOr::Item(ResponseSpec::empty("Email address is not verified")));
-    }
-
-    if has_validate_signature {
-        push_parameter_if_absent(
-            parameters,
-            ParameterSpec::query("signature", json!({ "type": "string" }))
-                .description("HMAC signature verifying the URL.")
-                .required(true),
-        );
-        push_parameter_if_absent(
-            parameters,
-            ParameterSpec::query("expires", json!({ "type": "integer", "format": "int64" }))
-                .description("Optional Unix timestamp when the signed URL expires."),
-        );
-        responses
-            .entry("403".to_owned())
-            .or_insert_with(|| RefOr::Item(ResponseSpec::empty("Invalid or expired signature")));
-    }
-
-    if (has_body_limit && !record.disabled_limits.body)
-        || (has_upload_limit && !record.disabled_limits.uploads)
-    {
-        responses
-            .entry("413".to_owned())
-            .or_insert_with(|| RefOr::Item(ResponseSpec::empty("Content Too Large")));
-    }
-
-    if has_timeout && !record.disabled_limits.timeout {
-        responses
-            .entry("503".to_owned())
-            .or_insert_with(|| RefOr::Item(ResponseSpec::empty("Service Unavailable")));
-    }
-
-    if has_require_feature {
-        responses
-            .entry("400".to_owned())
-            .or_insert_with(|| RefOr::Item(ResponseSpec::empty("Required feature is not active")));
-    }
-
-    if is_precognitive {
-        push_parameter_if_absent(
-            parameters,
-            ParameterSpec::header("Precognition", json!({ "type": "string", "enum": ["true"] }))
-                .description(
-                    "Set to \"true\" to run live Precognition validation without executing the handler.",
-                ),
-        );
-        push_parameter_if_absent(
-            parameters,
-            ParameterSpec::header("Precognition-Validate-Only", json!({ "type": "string" }))
-                .description(
-                    "Comma-separated list of field names to validate during a Precognition request.",
-                ),
-        );
-        let precog_204 = ResponseSpec::empty("Precognition validation passed").header(
-            "Precognition-Success",
-            HeaderSpec::new(json!({ "type": "string", "enum": ["true"] }))
-                .description("Indicates live Precognition validation succeeded."),
-        );
-        responses
-            .entry("204".to_owned())
-            .or_insert_with(|| RefOr::Item(precog_204));
-    }
-
-    if has_throttle {
-        let too_many = ResponseSpec::empty("Too Many Requests").header(
-            "Retry-After",
-            HeaderSpec::new(json!({ "type": "integer" }))
-                .description("Seconds until the rate limit resets."),
-        );
-        responses
-            .entry("429".to_owned())
-            .or_insert_with(|| RefOr::Item(too_many));
-
-        // Attach `X-RateLimit-Limit` and `X-RateLimit-Remaining` to every inline response (including 429).
-        for entry in responses.values_mut() {
-            let RefOr::Item(response) = entry else {
-                continue;
-            };
-            response
-                .headers
-                .entry("X-RateLimit-Limit".to_owned())
-                .or_insert_with(|| {
-                    RefOr::Item(
-                        HeaderSpec::new(json!({ "type": "integer" })).description(
-                            "Maximum number of requests allowed in the current window.",
-                        ),
-                    )
-                });
-            response
-                .headers
-                .entry("X-RateLimit-Remaining".to_owned())
-                .or_insert_with(|| {
-                    RefOr::Item(
-                        HeaderSpec::new(json!({ "type": "integer" }))
-                            .description("Number of requests remaining in the current window."),
-                    )
-                });
+fn apply_middleware_response_headers(
+    resolved_middlewares: &ResolvedMiddlewares<'_>,
+    responses: &mut IndexMap<String, RefOr<ResponseSpec>>,
+) {
+    for doc in resolved_middlewares.all_docs() {
+        for (status, name, header) in &doc.status_response_headers {
+            if let Some(RefOr::Item(response)) = responses.get_mut(status) {
+                response
+                    .headers
+                    .entry(name.clone())
+                    .or_insert_with(|| header.clone());
+            }
         }
-    }
-
-    if has_localize {
-        let (default_locale, supported_locales) =
-            crate::localization::effective_bcp47_locales(config);
-
-        let mut accept_schema = serde_json::Map::new();
-        accept_schema.insert("type".to_owned(), json!("string"));
-        if let Some(default_tag) = &default_locale {
-            accept_schema.insert("default".to_owned(), json!(default_tag));
-        }
-        if !supported_locales.is_empty() {
-            accept_schema.insert("examples".to_owned(), json!(supported_locales));
-        }
-
-        push_parameter_if_absent(
-            parameters,
-            ParameterSpec::header("Accept-Language", Value::Object(accept_schema))
-                .description("Preferred response language."),
-        );
-
-        let mut content_lang_schema = serde_json::Map::new();
-        content_lang_schema.insert("type".to_owned(), json!("string"));
-        if !supported_locales.is_empty() {
-            content_lang_schema.insert("enum".to_owned(), json!(supported_locales));
-        }
-        let content_lang_schema = Value::Object(content_lang_schema);
-
-        for entry in responses.values_mut() {
-            let RefOr::Item(response) = entry else {
-                continue;
-            };
-            response
-                .headers
-                .entry("Content-Language".to_owned())
-                .or_insert_with(|| {
-                    RefOr::Item(
-                        HeaderSpec::new(content_lang_schema.clone())
-                            .description("Language of the response payload."),
-                    )
-                });
+        for (name, header) in &doc.all_response_headers {
+            for entry in responses.values_mut() {
+                let RefOr::Item(response) = entry else {
+                    continue;
+                };
+                response
+                    .headers
+                    .entry(name.clone())
+                    .or_insert_with(|| header.clone());
+            }
         }
     }
 }

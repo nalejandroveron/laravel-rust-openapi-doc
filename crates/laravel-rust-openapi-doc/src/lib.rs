@@ -67,6 +67,7 @@ pub mod docs;
 pub mod errors;
 pub mod handler;
 pub mod localization;
+pub mod middleware;
 pub mod provider;
 pub mod registry;
 pub mod resource;
@@ -86,12 +87,16 @@ pub use errors::{
 };
 pub use handler::{ModelBinding, OpenApiHandler, OpenApiInput, OpenApiOutput, OperationDraft};
 pub use laravel_rust_openapi_doc_macros::{
-    OpenApiErrors, OpenApiSchema, openapi, openapi_resource,
+    OpenApiErrors, OpenApiSchema, openapi, openapi_middleware, openapi_resource,
 };
 pub use localization::{
     LocalizeMiddleware, PublishTranslationsOutcome, collect_translatable_strings,
     discover_supported_locales, localize_spec, normalize_locale, publish_openapi_translations,
     to_bcp47_locale, translate_text,
+};
+pub use middleware::{
+    MiddlewareDocContext, MiddlewareDocEntry, MiddlewareInstanceDoc, MiddlewareMatcher,
+    OpenApiMiddleware,
 };
 pub use provider::{
     ApplicationExt, LaravelRustOpenApiProvider, OpenApiApplication, OpenApiDocument,
@@ -119,6 +124,8 @@ pub use spec::{
 pub mod prelude {
     pub use crate::errors::{OpenApiErrorVariant, OpenApiErrors};
     pub use crate::localization::LocalizeMiddleware;
+    pub use crate::middleware::{MiddlewareDocContext, MiddlewareInstanceDoc, OpenApiMiddleware};
+    pub use crate::register_openapi_middleware;
     pub use crate::resource::OpenApiResource;
     pub use crate::routing::{OpenApiRouteGroupExt, OpenApiRouterExt};
     pub use crate::schema::OpenApiSchema;
@@ -130,13 +137,17 @@ pub mod prelude {
         RequestBodySpec, ResponseSpec, Server, ServerVariable, Tag, XmlSpec,
     };
     pub use laravel_rust_openapi_doc_macros::{
-        OpenApiErrors, OpenApiSchema, openapi, openapi_resource,
+        OpenApiErrors, OpenApiSchema, openapi, openapi_middleware, openapi_resource,
     };
 }
 
 #[doc(hidden)]
 pub mod __private {
     pub use crate::errors::{ErrorTypeProbe, FallbackRuntimeErrorType, LookupRuntimeErrorType};
+    pub use crate::middleware::{
+        FallbackRequestGuard, GuardInspectorProbe, InspectRequestGuard,
+        inspect_middleware_instance,
+    };
     pub use crate::resource::{
         __AddResourceAction, __ResourceMissing, __ResourceProbe, __SkipResourceAction,
     };

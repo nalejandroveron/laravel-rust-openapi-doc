@@ -111,6 +111,7 @@ laravel openapi:generate --check  # Fail in CI on spec drift
 | [Routing & Automatic Inference](docs/routing.md) | `.openapi()` route groups, `openapi_resource!`, return/extractor/middleware inference, optional route params, redirects, and `#[openapi(...)]` |
 | [Schemas, Validation & Models](docs/schemas.md) | `#[derive(OpenApiSchema)]`, `#[validate]` & `#[serde]` translation, `#[model]` custom route keys, JSON Schema 2020-12 keywords, and enum `discriminator` |
 | [Typed Errors & Problem Details](docs/errors.md) | `#[derive(OpenApiErrors)]`, RFC 9457 `ProblemJsonMiddleware`, variant grouping/deduplication, and customizing or opting out |
+| [Self-Documenting Middleware & Guards](docs/middleware.md) | `#[openapi_middleware]`, `OpenApiMiddleware`, instance-level inspection, auto-registered `RequestGuard` chains, and custom headers/responses |
 | [Security Schemes & Guard Mapping](docs/security.md) | HTTP, API Key, OAuth 2.0, OIDC & mTLS schemes, automatic guard mapping, `.or()` / `.or_session()` / `.optional()` chains, and overrides |
 | [Requests, Responses & Examples](docs/requests-and-responses.md) | Ad-hoc parameters, serialization styles & `content`, non-JSON/multi-media responses, multipart/form `encoding`, `ExampleSpec`, and `request_body(...)` |
 | [Servers, Webhooks, Components & Extensions](docs/openapi-features.md) | `ServerVariable` & `.domain(...)` routing, top-level webhooks, operation callbacks, all 10 `components` collections, `$ref`, `links`, `externalDocs`, and `x-*` extensions |

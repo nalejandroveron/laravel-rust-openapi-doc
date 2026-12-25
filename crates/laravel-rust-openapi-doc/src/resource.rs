@@ -13,9 +13,10 @@ use laravel::routing::{Action, Actions, Handler, Resource, ResourceRoutes, Route
 use laravel::str::Str;
 
 use crate::handler::{OpenApiHandler, OperationDraft};
+use crate::middleware::{MiddlewareInstanceDoc, inspect_registered_middleware_instance};
 use crate::routing::{
     DisabledLimits, GroupMeta, OpenApiCollector, RecordedRoute, RouteOverrides,
-    SharedParameterBuilder, join_uri,
+    SharedParameterBuilder, join_uri, record_middleware_instance_state,
 };
 use crate::schema::{OpenApiSchema, SchemaRegistry};
 use crate::security::{AuthGuardChain, SecurityRequirement, inspect_authenticate_via_ref};
@@ -183,6 +184,8 @@ struct PendingResourceAction {
     describe: fn(&mut SchemaRegistry) -> OperationDraft,
     local_middleware: Vec<String>,
     auth_chains: Vec<AuthGuardChain>,
+    middleware_instances: Vec<(String, MiddlewareInstanceDoc)>,
+    suppressed_middleware: Vec<String>,
     excluded_middleware: Vec<String>,
     disabled_limits: DisabledLimits,
     security: Option<Vec<SecurityRequirement>>,
@@ -229,6 +232,8 @@ impl<'a> OpenApiResourceRoutes<'a> {
                 describe: handler.describe,
                 local_middleware: Vec::new(),
                 auth_chains: Vec::new(),
+                middleware_instances: meta.middleware_instances.clone(),
+                suppressed_middleware: meta.suppressed_middleware.clone(),
                 excluded_middleware: Vec::new(),
                 disabled_limits: meta.disabled_limits,
                 security: None,
@@ -256,8 +261,15 @@ impl<'a> OpenApiResourceRoutes<'a> {
     /// Add middleware to every action's route (and inspect registered `AuthenticateVia` chains).
     pub fn middleware<M: IntoMiddleware + 'static>(&mut self, middleware: M) -> &mut Self {
         let auth_chain = self.collector.inspect_middleware(&middleware);
+        let instance_doc = inspect_registered_middleware_instance(TypeId::of::<M>(), &middleware);
         let mw_name = type_name::<M>().to_owned();
         for entry in &mut self.actions {
+            record_middleware_instance_state(
+                &mut entry.middleware_instances,
+                &mut entry.suppressed_middleware,
+                &mw_name,
+                instance_doc.clone(),
+            );
             entry.local_middleware.push(mw_name.clone());
             entry.disabled_limits.record_middleware(&middleware);
             if let Some(chain) = &auth_chain {
@@ -277,9 +289,16 @@ impl<'a> OpenApiResourceRoutes<'a> {
     ) -> &mut Self {
         let actions = actions.into_actions();
         let auth_chain = self.collector.inspect_middleware(&middleware);
+        let instance_doc = inspect_registered_middleware_instance(TypeId::of::<M>(), &middleware);
         let mw_name = type_name::<M>().to_owned();
         for entry in &mut self.actions {
             if actions.contains(&entry.action) {
+                record_middleware_instance_state(
+                    &mut entry.middleware_instances,
+                    &mut entry.suppressed_middleware,
+                    &mw_name,
+                    instance_doc.clone(),
+                );
                 entry.local_middleware.push(mw_name.clone());
                 entry.disabled_limits.record_middleware(&middleware);
                 if let Some(chain) = &auth_chain {
@@ -713,7 +732,8 @@ impl Drop for OpenApiResourceRoutes<'_> {
             let mut group_tags = meta.tags.clone();
             group_tags.extend(self.resource_tags.iter().cloned());
 
-            let security = entry.security.or_else(|| meta.security.clone());
+            let group_security = meta.security.clone();
+            let security = entry.security;
             let deprecated = entry.deprecated.or(meta.deprecated);
 
             self.collector.push(RecordedRoute {
@@ -725,6 +745,8 @@ impl Drop for OpenApiResourceRoutes<'_> {
                 local_domain: meta.domain.clone(),
                 local_middleware,
                 auth_chains,
+                middleware_instances: entry.middleware_instances,
+                suppressed_middleware: entry.suppressed_middleware,
                 excluded_middleware,
                 precognitive: meta.precognitive,
                 disabled_limits: entry.disabled_limits,
@@ -732,6 +754,7 @@ impl Drop for OpenApiResourceRoutes<'_> {
                 overrides: RouteOverrides {
                     group_tags,
                     deprecated,
+                    group_security,
                     security,
                     group_servers: meta.servers.clone(),
                     route_servers: entry.servers,

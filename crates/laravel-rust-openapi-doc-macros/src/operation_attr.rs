@@ -30,7 +30,7 @@ struct OpenApiArgs {
     extensions: Vec<(String, TokenStream)>,
 }
 
-struct ExampleArg {
+pub(crate) struct ExampleArg {
     name: String,
     summary: Option<String>,
     description: Option<String>,
@@ -43,7 +43,7 @@ enum ExampleKind {
     Ref(String),
 }
 
-enum ParameterArg {
+pub(crate) enum ParameterArg {
     Ref {
         ref_path: String,
         summary: Option<String>,
@@ -85,7 +85,7 @@ enum RequestBodyArg {
     },
 }
 
-enum ResponseArg {
+pub(crate) enum ResponseArg {
     Ref {
         status: String,
         ref_path: String,
@@ -101,14 +101,14 @@ enum ResponseArg {
     },
 }
 
-struct ResponseContentArg {
+pub(crate) struct ResponseContentArg {
     media_type: String,
     body: Option<Box<Type>>,
     example: Option<TokenStream>,
     examples: Vec<ExampleArg>,
 }
 
-enum ResponseHeaderKind {
+pub(crate) enum ResponseHeaderKind {
     Ref {
         ref_path: String,
         summary: Option<String>,
@@ -127,9 +127,9 @@ enum ResponseHeaderKind {
     },
 }
 
-struct ResponseHeaderArg {
-    name: String,
-    kind: ResponseHeaderKind,
+pub(crate) struct ResponseHeaderArg {
+    pub(crate) name: String,
+    pub(crate) kind: ResponseHeaderKind,
 }
 
 enum ResponseLinkKind {
@@ -148,7 +148,7 @@ enum ResponseLinkKind {
     },
 }
 
-struct ResponseLinkArg {
+pub(crate) struct ResponseLinkArg {
     name: String,
     kind: ResponseLinkKind,
 }
@@ -317,7 +317,7 @@ impl Parse for OpenApiArgs {
     }
 }
 
-fn parse_bool_flag_or_kv(input: ParseStream<'_>) -> syn::Result<bool> {
+pub(crate) fn parse_bool_flag_or_kv(input: ParseStream<'_>) -> syn::Result<bool> {
     if input.peek(Token![=]) {
         input.parse::<Token![=]>()?;
         let lit: LitBool = input.parse()?;
@@ -451,7 +451,7 @@ fn parse_example_arg(input: ParseStream<'_>) -> syn::Result<ExampleArg> {
     })
 }
 
-fn parse_parameter_arg(
+pub(crate) fn parse_parameter_arg(
     input: ParseStream<'_>,
     preset_location: Option<&'static str>,
 ) -> syn::Result<ParameterArg> {
@@ -743,6 +743,17 @@ fn parse_response_content_arg(
 }
 
 fn parse_response_header_arg(input: ParseStream<'_>) -> syn::Result<ResponseHeaderArg> {
+    let (_, header) =
+        parse_response_header_with_optional_status(input, false, "response(header(...))")?;
+    Ok(header)
+}
+
+pub(crate) fn parse_response_header_with_optional_status(
+    input: ParseStream<'_>,
+    allow_status: bool,
+    label: &str,
+) -> syn::Result<(Option<String>, ResponseHeaderArg)> {
+    let mut status: Option<String> = None;
     let mut name: Option<String> = None;
     let mut ref_path: Option<String> = None;
     let mut summary: Option<String> = None;
@@ -759,6 +770,16 @@ fn parse_response_header_arg(input: ParseStream<'_>) -> syn::Result<ResponseHead
     while !input.is_empty() {
         let key: Ident = input.call(Ident::parse_any)?;
         match key.to_string().as_str() {
+            "status" if allow_status => {
+                input.parse::<Token![=]>()?;
+                if input.peek(LitInt) {
+                    let code: LitInt = input.parse()?;
+                    status = Some(code.base10_digits().to_owned());
+                } else {
+                    let s: LitStr = input.parse()?;
+                    status = Some(s.value());
+                }
+            }
             "name" => {
                 input.parse::<Token![=]>()?;
                 let s: LitStr = input.parse()?;
@@ -768,7 +789,7 @@ fn parse_response_header_arg(input: ParseStream<'_>) -> syn::Result<ResponseHead
                 if ref_path.is_some() {
                     return Err(syn::Error::new_spanned(
                         key,
-                        "`response(header(...))` cannot specify both `ref_path` and `component`",
+                        format!("`{label}` cannot specify both `ref_path` and `component`"),
                     ));
                 }
                 input.parse::<Token![=]>()?;
@@ -779,7 +800,7 @@ fn parse_response_header_arg(input: ParseStream<'_>) -> syn::Result<ResponseHead
                 if ref_path.is_some() {
                     return Err(syn::Error::new_spanned(
                         key,
-                        "`response(header(...))` cannot specify both `ref_path` and `component`",
+                        format!("`{label}` cannot specify both `ref_path` and `component`"),
                     ));
                 }
                 input.parse::<Token![=]>()?;
@@ -826,7 +847,9 @@ fn parse_response_header_arg(input: ParseStream<'_>) -> syn::Result<ResponseHead
                     if !examples.is_empty() {
                         return Err(syn::Error::new_spanned(
                             key,
-                            "`response(header(...))` cannot specify both `example = ...` and named `example(...)` entries",
+                            format!(
+                                "`{label}` cannot specify both `example = ...` and named `example(...)` entries"
+                            ),
                         ));
                     }
                     example = Some(parse_json_value_expr(input)?);
@@ -834,7 +857,9 @@ fn parse_response_header_arg(input: ParseStream<'_>) -> syn::Result<ResponseHead
                     if example.is_some() {
                         return Err(syn::Error::new_spanned(
                             key,
-                            "`response(header(...))` cannot specify both `example = ...` and named `example(...)` entries",
+                            format!(
+                                "`{label}` cannot specify both `example = ...` and named `example(...)` entries"
+                            ),
                         ));
                     }
                     let content;
@@ -845,7 +870,7 @@ fn parse_response_header_arg(input: ParseStream<'_>) -> syn::Result<ResponseHead
             other => {
                 return Err(syn::Error::new_spanned(
                     key,
-                    format!("unknown `response(header(...))` field `{other}`"),
+                    format!("unknown `{label}` field `{other}`"),
                 ));
             }
         }
@@ -854,8 +879,7 @@ fn parse_response_header_arg(input: ParseStream<'_>) -> syn::Result<ResponseHead
         }
     }
 
-    let name =
-        name.ok_or_else(|| input.error("`response(header(...))` requires `name = \"...\"`"))?;
+    let name = name.ok_or_else(|| input.error(format!("`{label}` requires `name = \"...\"`")))?;
 
     if let Some(ref_path) = ref_path {
         if schema.is_some()
@@ -867,40 +891,46 @@ fn parse_response_header_arg(input: ParseStream<'_>) -> syn::Result<ResponseHead
             || example.is_some()
             || !examples.is_empty()
         {
-            return Err(input.error(
-                "`response(header(...))` with `ref_path`/`component` may only specify sibling `summary` and `description`",
-            ));
+            return Err(input.error(format!(
+                "`{label}` with `ref_path`/`component` may only specify sibling `summary` and `description`"
+            )));
         }
-        return Ok(ResponseHeaderArg {
-            name,
-            kind: ResponseHeaderKind::Ref {
-                ref_path,
-                summary,
-                description,
+        return Ok((
+            status,
+            ResponseHeaderArg {
+                name,
+                kind: ResponseHeaderKind::Ref {
+                    ref_path,
+                    summary,
+                    description,
+                },
             },
-        });
-    }
-
-    if content_type.is_some() && (style.is_some() || explode.is_some()) {
-        return Err(input.error(
-            "`response(header(...))` cannot combine `content_type` with `style` or `explode`",
         ));
     }
 
-    Ok(ResponseHeaderArg {
-        name,
-        kind: ResponseHeaderKind::Inline {
-            description,
-            schema,
-            content_type,
-            style,
-            explode,
-            required,
-            deprecated,
-            example,
-            examples,
+    if content_type.is_some() && (style.is_some() || explode.is_some()) {
+        return Err(input.error(format!(
+            "`{label}` cannot combine `content_type` with `style` or `explode`"
+        )));
+    }
+
+    Ok((
+        status,
+        ResponseHeaderArg {
+            name,
+            kind: ResponseHeaderKind::Inline {
+                description,
+                schema,
+                content_type,
+                style,
+                explode,
+                required,
+                deprecated,
+                example,
+                examples,
+            },
         },
-    })
+    ))
 }
 
 fn parse_response_link_arg(input: ParseStream<'_>) -> syn::Result<ResponseLinkArg> {
@@ -1214,7 +1244,7 @@ fn parse_request_body_arg(input: ParseStream<'_>) -> syn::Result<RequestBodyArg>
     })
 }
 
-fn parse_response_arg(input: ParseStream<'_>) -> syn::Result<ResponseArg> {
+pub(crate) fn parse_response_arg(input: ParseStream<'_>) -> syn::Result<ResponseArg> {
     let mut status: Option<String> = None;
     let mut ref_path: Option<String> = None;
     let mut summary: Option<String> = None;
@@ -1776,7 +1806,7 @@ fn expand_example_expr(ex: &ExampleArg) -> TokenStream {
     quote!(#base #set_summary #set_desc)
 }
 
-fn expand_parameter_stmt(param: &ParameterArg) -> TokenStream {
+pub(crate) fn expand_parameter_stmt(param: &ParameterArg) -> TokenStream {
     match param {
         ParameterArg::Ref {
             ref_path,
@@ -2106,7 +2136,83 @@ fn expand_request_body_stmt(req: &RequestBodyArg) -> TokenStream {
     }
 }
 
-fn expand_response_stmt(resp: &ResponseArg) -> TokenStream {
+pub(crate) fn expand_response_header_value_expr(kind: &ResponseHeaderKind) -> TokenStream {
+    match kind {
+        ResponseHeaderKind::Ref {
+            ref_path,
+            summary,
+            description,
+        } => {
+            let set_summary = summary.as_ref().map(|s| quote!(.summary(#s)));
+            let set_desc = description.as_ref().map(|d| quote!(.description(#d)));
+            quote! {
+                ::laravel_rust_openapi_doc::spec::RefOr::Ref(
+                    ::laravel_rust_openapi_doc::spec::Reference::new(#ref_path)
+                        #set_summary
+                        #set_desc,
+                )
+            }
+        }
+        ResponseHeaderKind::Inline {
+            description,
+            schema,
+            content_type,
+            style,
+            explode,
+            required,
+            deprecated,
+            example,
+            examples,
+        } => {
+            let schema_expr = if let Some(ty) = schema {
+                quote!(<#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry))
+            } else {
+                quote!(::laravel_rust_openapi_doc::__private::serde_json::json!({ "type": "string" }))
+            };
+            let base = if let Some(ct) = content_type {
+                quote! {
+                    ::laravel_rust_openapi_doc::spec::HeaderSpec::with_content(
+                        #ct,
+                        ::laravel_rust_openapi_doc::spec::MediaTypeSpec::new(#schema_expr),
+                    )
+                }
+            } else {
+                quote!(::laravel_rust_openapi_doc::spec::HeaderSpec::new(#schema_expr))
+            };
+            let set_desc = description.as_ref().map(|d| quote!(.description(#d)));
+            let set_req = required.map(|r| quote!(.required(#r)));
+            let set_dep = deprecated.map(|d| quote!(.deprecated(#d)));
+            let set_style = style.map(|s| {
+                let style_ident = quote::format_ident!("{s}");
+                quote!(.style(::laravel_rust_openapi_doc::spec::ParameterStyle::#style_ident))
+            });
+            let set_explode = explode.map(|e| quote!(.explode(#e)));
+            let set_example = example.as_ref().map(|ex| quote!(.example(#ex)));
+            let set_examples: Vec<TokenStream> = examples
+                .iter()
+                .map(|ex| {
+                    let ex_name = &ex.name;
+                    let ex_expr = expand_example_expr(ex);
+                    quote!(.named_example(#ex_name, #ex_expr))
+                })
+                .collect();
+            quote! {
+                ::laravel_rust_openapi_doc::spec::RefOr::Item(
+                    #base
+                        #set_desc
+                        #set_req
+                        #set_dep
+                        #set_style
+                        #set_explode
+                        #set_example
+                        #(#set_examples)*,
+                )
+            }
+        }
+    }
+}
+
+pub(crate) fn expand_response_stmt(resp: &ResponseArg) -> TokenStream {
     match resp {
         ResponseArg::Ref {
             status,
