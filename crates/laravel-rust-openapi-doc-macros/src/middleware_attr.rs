@@ -265,7 +265,10 @@ fn parse_security_scheme_arg(input: ParseStream<'_>) -> syn::Result<SecuritySche
     })?;
 
     if bearer_format.is_some()
-        && !matches!(kind, SecuritySchemeKind::Bearer | SecuritySchemeKind::Http(_))
+        && !matches!(
+            kind,
+            SecuritySchemeKind::Bearer | SecuritySchemeKind::Http(_)
+        )
     {
         return Err(input.error(
             "`security_scheme(...)` only supports `bearer_format` with `bearer` or `http(...)`",
@@ -292,7 +295,10 @@ fn expand_security_scheme_stmt(arg: &SecuritySchemeArg) -> TokenStream {
     let desc = arg.description.as_deref().unwrap_or("");
     let scheme_expr = match &arg.kind {
         SecuritySchemeKind::Bearer => {
-            let set_fmt = arg.bearer_format.as_ref().map(|f| quote!(.bearer_format(#f)));
+            let set_fmt = arg
+                .bearer_format
+                .as_ref()
+                .map(|f| quote!(.bearer_format(#f)));
             quote!(::laravel_rust_openapi_doc::SecurityScheme::bearer(#desc) #set_fmt)
         }
         SecuritySchemeKind::BearerJwt => {
@@ -302,7 +308,10 @@ fn expand_security_scheme_stmt(arg: &SecuritySchemeArg) -> TokenStream {
             quote!(::laravel_rust_openapi_doc::SecurityScheme::basic(#desc))
         }
         SecuritySchemeKind::Http(scheme) => {
-            let set_fmt = arg.bearer_format.as_ref().map(|f| quote!(.bearer_format(#f)));
+            let set_fmt = arg
+                .bearer_format
+                .as_ref()
+                .map(|f| quote!(.bearer_format(#f)));
             quote!(::laravel_rust_openapi_doc::SecurityScheme::http(#scheme, #desc) #set_fmt)
         }
         SecuritySchemeKind::ApiKeyHeader(header) => {
@@ -485,11 +494,7 @@ fn expand_declarative(
     let response_block = if parsed.responses.is_empty() {
         TokenStream::new()
     } else {
-        let stmts: Vec<TokenStream> = parsed
-            .responses
-            .iter()
-            .map(expand_response_stmt)
-            .collect();
+        let stmts: Vec<TokenStream> = parsed.responses.iter().map(expand_response_stmt).collect();
         quote! {
             {
                 let __responses = {
@@ -610,7 +615,10 @@ mod tests {
         .expect("valid middleware macro");
 
         let rendered = expanded.to_string();
-        assert!(rendered.contains("impl :: laravel_rust_openapi_doc :: OpenApiMiddleware for MyMiddleware"));
+        assert!(
+            rendered
+                .contains("impl :: laravel_rust_openapi_doc :: OpenApiMiddleware for MyMiddleware")
+        );
         assert!(rendered.contains("security_scheme (\"BearerAuth\""));
         assert!(rendered.contains("api_key_header (\"X-Runner-Id\""));
         assert!(rendered.contains("bearer_jwt"));
@@ -702,10 +710,13 @@ mod tests {
             pub struct GenericMw<T>(T);
         };
         assert!(
-            expand(quote!(response(status = 400, description = "Bad")), &generic_struct)
-                .unwrap_err()
-                .to_string()
-                .contains("requires a non-generic type")
+            expand(
+                quote!(response(status = 400, description = "Bad")),
+                &generic_struct
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("requires a non-generic type")
         );
 
         let impl_with_args: Item = syn::parse_quote! {

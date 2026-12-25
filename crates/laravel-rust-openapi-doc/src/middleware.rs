@@ -805,10 +805,7 @@ impl OpenApiMiddleware for LocalizeMiddleware {
 register_openapi_middleware!(LocalizeMiddleware);
 
 fn describe_require_feature(ctx: &mut MiddlewareDocContext<'_>) {
-    ctx.response(
-        "400",
-        ResponseSpec::empty("Required feature is not active"),
-    );
+    ctx.response("400", ResponseSpec::empty("Required feature is not active"));
 }
 
 inventory::submit! {

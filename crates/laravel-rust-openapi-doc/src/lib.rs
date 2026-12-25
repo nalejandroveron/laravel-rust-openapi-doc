@@ -145,8 +145,7 @@ pub mod prelude {
 pub mod __private {
     pub use crate::errors::{ErrorTypeProbe, FallbackRuntimeErrorType, LookupRuntimeErrorType};
     pub use crate::middleware::{
-        FallbackRequestGuard, GuardInspectorProbe, InspectRequestGuard,
-        inspect_middleware_instance,
+        FallbackRequestGuard, GuardInspectorProbe, InspectRequestGuard, inspect_middleware_instance,
     };
     pub use crate::resource::{
         __AddResourceAction, __ResourceMissing, __ResourceProbe, __SkipResourceAction,

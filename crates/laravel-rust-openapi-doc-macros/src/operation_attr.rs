@@ -2167,7 +2167,9 @@ pub(crate) fn expand_response_header_value_expr(kind: &ResponseHeaderKind) -> To
             let schema_expr = if let Some(ty) = schema {
                 quote!(<#ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry))
             } else {
-                quote!(::laravel_rust_openapi_doc::__private::serde_json::json!({ "type": "string" }))
+                quote!(
+                    ::laravel_rust_openapi_doc::__private::serde_json::json!({ "type": "string" })
+                )
             };
             let base = if let Some(ct) = content_type {
                 quote! {
