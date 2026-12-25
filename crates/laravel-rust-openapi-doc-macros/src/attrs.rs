@@ -373,6 +373,7 @@ pub(crate) struct FieldAttrs {
     pub(crate) serde_skip: bool,
     pub(crate) serde_skip_deserializing: bool,
     pub(crate) serde_skip_serializing_if: bool,
+    pub(crate) serde_skip_serializing_if_path: Option<String>,
     pub(crate) serde_default: bool,
     pub(crate) serde_default_fn: Option<syn::Path>,
     pub(crate) serde_flatten: bool,
@@ -447,7 +448,10 @@ impl FieldAttrs {
                         out.serde_skip_deserializing = true;
                     } else if meta.path.is_ident("skip_serializing_if") {
                         out.serde_skip_serializing_if = true;
-                        skip_meta_value(&meta);
+                        if meta.input.peek(Token![=]) {
+                            let s: syn::LitStr = meta.value()?.parse()?;
+                            out.serde_skip_serializing_if_path = Some(s.value());
+                        }
                     } else if meta.path.is_ident("default") {
                         out.serde_default = true;
                         if meta.input.peek(Token![=]) {
@@ -585,6 +589,31 @@ impl FieldAttrs {
 
         Ok(out)
     }
+
+    /// Returns `true` when `#[serde(skip_serializing_if = "...")]` targets `Option::is_none`
+    /// (including `std::option::Option::is_none` and `core::option::Option::is_none`, with or
+    /// without a leading `::`).
+    pub(crate) fn is_skip_serializing_if_option_is_none(&self) -> bool {
+        self.serde_skip_serializing_if_path
+            .as_deref()
+            .is_some_and(is_option_is_none_path)
+    }
+}
+
+pub(crate) fn is_option_is_none_path(path: &str) -> bool {
+    let Ok(parsed) = syn::parse_str::<syn::Path>(path.trim()) else {
+        return false;
+    };
+    let segments: Vec<String> = parsed
+        .segments
+        .iter()
+        .map(|s| s.ident.to_string())
+        .collect();
+    let seg_refs: Vec<&str> = segments.iter().map(String::as_str).collect();
+    matches!(
+        seg_refs.as_slice(),
+        ["Option", "is_none"] | ["std" | "core", "option", "Option", "is_none"]
+    )
 }
 
 /// Resolve `alpha` / `alpha_num` / `alpha_dash` with respect to `ascii`:

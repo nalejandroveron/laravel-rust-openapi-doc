@@ -20,6 +20,28 @@ pub struct CreateProject {
 
 Built-in Laravel types are handled out of the box: `Uuid`, `Timestamp`, `ExactDuration`, `Password`, `Sometimes<T>`, `UploadedFile`, `Paginator<T>`, `SimplePaginator<T>`, `CursorPaginator<T>`, `MorphType<E>` / `MorphKey<E>` (using exact `#[morph]` name enums), and model relations (`Joined`, `HasOne`, `HasMany`, `BelongsTo`, `BelongsToMany`, etc.).
 
+## Nullability, Optionality & Wire Semantics
+
+In OpenAPI 3.1 / JSON Schema 2020-12, a property that is both nullable and omitted from `required` has **three** states (`value`, `null`, or key omitted), which causes strict client generators to emit tri-state types such as `Option<Option<T>>` or `T | null | undefined`.
+
+`#[derive(OpenApiSchema)]` decouples **nullability** (`IS_NULLABLE`) from **omissibility** (`IS_OPTIONAL_FIELD`) to match `serde` and `laravel-rust` wire semantics:
+
+| Field Type / Attributes | In `required`? | JSON Schema | Wire States |
+| --- | --- | --- | --- |
+| `T` | Yes | `T` | Value |
+| `Option<T>` | Yes | `T \| null` | Value or `null` (2 states) |
+| `Option<T>` + `#[serde(skip_serializing_if = "Option::is_none")]` (or `std::option::Option::is_none` / `core::option::Option::is_none`) | No | `T` (non-null) | Value or omitted (2 states) |
+| `Option<T>` + `#[serde(default)]` / `#[default]` / `#[openapi(optional)]` | No | `T \| null` | Value, `null`, or omitted |
+| `Sometimes<T>` (with or without `#[validate(required)]`) | No | `T` (non-null) | Value or omitted (2 states) |
+| `Sometimes<Option<T>>` | No | `T \| null` | Value, `null`, or omitted (intentional 3-state) |
+| `Vec<T>` / other `T` + `#[serde(skip_serializing_if = "...")]` (e.g. `Vec::is_empty`) | No | `T` (preserved) | Value or omitted |
+| Model relations (`HasOne`, `BelongsTo`, `HasMany`, etc.) | No | Relation schema | Loaded value or omitted |
+| `Query<T>` field `Option<T>` | `required: false` | `T` (non-null) | Present or absent query param (unless `#[openapi(required)]` or `#[validate(required)]`) |
+
+- `#[openapi(required)]` and `#[openapi(optional)]` always override the inferred requirement.
+- Wrapper types (`Box<T>`, `Arc<T>`, `Rc<T>`, `Cow<T>`, `DbJson<T>`, and 1-field newtype structs) forward `IS_NULLABLE`, `IS_OPTIONAL_FIELD`, and `IS_OMISSIBLE`.
+- **Breaking change note for request DTOs**: bare `Option<T>` fields in `#[laravel::input]` or `Json<T>` structs are now included in `required` (nullable) rather than omitted from `required`. If a JSON request field may be omitted by callers, use `Sometimes<T>` (or `Sometimes<Option<T>>` for tri-state `PATCH` payloads), `#[serde(default)]`, or `#[openapi(optional)]`. `Query<T>` structs are unaffected—`Option<T>` query fields remain `required: false` with non-null schemas.
+
 ## Validation Rules (`#[validate]` & `#[transform]`)
 
 `#[validate(...)]` rules are translated into JSON Schema 2020-12 keywords and readable validation notes:
@@ -41,7 +63,7 @@ Notes:
 
 `#[derive(OpenApiSchema)]` respects standard `#[serde(...)]` attributes:
 - `rename` and `rename_all` (also applied to relation aggregate fields such as `blogPostsCount` / `blogPostsExists`)
-- `skip`, `skip_serializing`, `skip_deserializing` (`readOnly: true`), `skip_serializing_if` (marks optional), `default`
+- `skip`, `skip_serializing`, `skip_deserializing` (`readOnly: true`), `skip_serializing_if` (omits from `required` on both structs and enum struct variants, and strips `null` when targeting `Option::is_none` / `std::option::Option::is_none` / `core::option::Option::is_none`), `default` (container and field, on both structs and enum struct variants)
 - `deny_unknown_fields` (`"additionalProperties": false` on structs and struct variants)
 - `flatten`, `transparent`, and internally/adjacently/externally/untagged enums
 

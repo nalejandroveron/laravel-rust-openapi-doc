@@ -128,6 +128,8 @@ impl OpenApiSchema for Html {
 struct PaginatorLinkMarker;
 
 fn paginator_link_schema(registry: &mut SchemaRegistry) -> Value {
+    // In `laravel-rust`, `Link::Page` serializes `{ url, label, page: Option<u64>, active }`,
+    // while `Link::Gap` omits `page`, making `page` intentionally optional and nullable.
     registry.register_named::<PaginatorLinkMarker>("PaginatorLink", |_| {
         json!({
             "type": "object",
@@ -290,6 +292,7 @@ laravel::__database! {
     impl<T: OpenApiSchema> OpenApiSchema for DbJson<T> {
         const IS_NULLABLE: bool = T::IS_NULLABLE;
         const IS_OPTIONAL_FIELD: bool = T::IS_OPTIONAL_FIELD;
+        const IS_OMISSIBLE: bool = T::IS_OMISSIBLE;
 
         fn schema(registry: &mut SchemaRegistry) -> Value {
             T::schema_ref(registry)

@@ -335,6 +335,10 @@ async fn generates_complete_openapi_3_1_spec_from_laravel_routes() {
     let org_param = params.iter().find(|p| p["name"] == "org").unwrap();
     assert_eq!(org_param["in"], "query");
     assert_eq!(org_param["required"], true);
+    let q_param = params.iter().find(|p| p["name"] == "q").unwrap();
+    assert_eq!(q_param["in"], "query");
+    assert_eq!(q_param["required"], false);
+    assert_eq!(q_param["schema"]["type"], "string");
     let page_param = params.iter().find(|p| p["name"] == "page").unwrap();
     assert_eq!(page_param["required"], false);
     assert_eq!(page_param["schema"]["default"], 1);
@@ -995,6 +999,17 @@ async fn fixes_laravel_rust_docs_edge_cases() {
     assert!(account["properties"]["password"].is_null());
     assert!(account["properties"]["rememberToken"].is_null());
     assert_eq!(account["properties"]["computedScore"]["readOnly"], true);
+    assert_eq!(
+        account["properties"]["nickname"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert!(
+        !account["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "nickname")
+    );
     assert!(account["properties"]["blogPosts"].is_object());
     assert_eq!(account["properties"]["blogPostsCount"]["type"], "integer");
     assert_eq!(account["properties"]["blogPostsExists"]["type"], "boolean");
@@ -7075,7 +7090,7 @@ async fn extracts_doc_comments_for_newtypes_tuple_fields_enum_variants_and_varia
                     "description": "Optional runner tags."
                 }
             },
-            "required": ["type", "hostname"]
+            "required": ["type", "hostname", "tags"]
         })
     );
     assert_eq!(
@@ -8098,14 +8113,13 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
     assert_eq!(disabled_res.json()["info"]["title"], "Localized API");
 }
 
-
 #[tokio::test]
 async fn supports_self_documenting_middleware_guards_instance_inspection_and_precedence() {
     use laravel::auth::{Authenticate, RequestGuard};
     use laravel::container::singleton;
     use laravel::errors::Status;
-    use laravel::http::{Middleware, Next, Request, Response};
     use laravel::http::middleware::{LimitBody, Throttle};
+    use laravel::http::{Middleware, Next, Request, Response};
     use laravel_rust_openapi_doc::{
         MiddlewareDocContext, MiddlewareInstanceDoc, OpenApiMiddleware, ParameterSpec,
         openapi_middleware, openapi_spec_for_locale, openapi_spec_unlocalized,
@@ -8160,9 +8174,13 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
     // 2. Unused self-documented middleware — its security scheme MUST NOT leak into
     // `components.securitySchemes`.
     #[openapi_middleware(
-        security_scheme(name = "UnusedSecretScheme", bearer, description = "Should never appear"),
+        security_scheme(
+            name = "UnusedSecretScheme",
+            bearer,
+            description = "Should never appear"
+        ),
         security("UnusedSecretScheme"),
-        header(name = "X-Unused", required),
+        header(name = "X-Unused", required)
     )]
     #[derive(Debug, Clone, Copy, Default)]
     struct UnusedSelfDocMiddleware;
@@ -8178,7 +8196,7 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
         security_scheme(name = "WebhookHmac", api_key_header("X-Webhook-Signature")),
         security("WebhookHmac"),
         no_unauthorized_response,
-        response(status = 403, description = "Invalid webhook signature"),
+        response(status = 403, description = "Invalid webhook signature")
     )]
     #[derive(Debug, Clone, Copy, Default)]
     struct WebhookHmacMiddleware;
@@ -8199,7 +8217,7 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
             description = "Self-documented runner JWT"
         ),
         security("SelfDocRunnerToken"),
-        header(name = "X-Runner-Version", description = "Runner agent version"),
+        header(name = "X-Runner-Version", description = "Runner agent version")
     )]
     #[derive(Debug, Default)]
     struct SelfDocRunnerGuard;
@@ -8218,7 +8236,7 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
             api_key_header("X-Device-Key"),
             description = "Self-documented device key"
         ),
-        security("SelfDocDeviceKey"),
+        security("SelfDocDeviceKey")
     )]
     #[singleton]
     #[derive(Debug, Default)]
@@ -8236,7 +8254,10 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
     #[openapi_middleware(
         security_scheme(name = "DefaultOverriddenScheme", bearer),
         security("DefaultOverriddenScheme"),
-        header(name = "X-Override-Guard-Header", description = "Still attached from guard"),
+        header(
+            name = "X-Override-Guard-Header",
+            description = "Still attached from guard"
+        )
     )]
     #[derive(Debug, Default)]
     struct OverriddenSelfDocGuard;
@@ -8274,9 +8295,12 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
         fn describe_openapi(ctx: &mut MiddlewareDocContext<'_>) {
             let api_title = ctx.config().title.clone();
             ctx.parameter(
-                ParameterSpec::header("X-Required-Default", serde_json::json!({ "type": "string" }))
-                    .required(true)
-                    .description(format!("Required header for {api_title}")),
+                ParameterSpec::header(
+                    "X-Required-Default",
+                    serde_json::json!({ "type": "string" }),
+                )
+                .required(true)
+                .description(format!("Required header for {api_title}")),
             );
         }
 
@@ -8296,7 +8320,7 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
     // 7. Global / outer-router middleware (never passed to `.openapi().middleware(...)`).
     #[openapi_middleware(
         response_header(name = "X-Global-Correlation", description = "Global correlation ID"),
-        response(status = 502, description = "Upstream gateway failure"),
+        response(status = 502, description = "Upstream gateway failure")
     )]
     #[derive(Debug, Clone, Copy, Default)]
     struct GlobalAuditMiddleware;
@@ -8639,9 +8663,7 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
         p["name"] == "X-Region" && p["required"] == true && p["description"] == "Deployment region"
     }));
     assert!(inst_params.iter().any(|p| {
-        p["name"] == "X-Workspace"
-            && p["required"] == true
-            && p["description"] == "Workspace slug"
+        p["name"] == "X-Workspace" && p["required"] == true && p["description"] == "Workspace slug"
     }));
 
     // H. Instance-level Throttle enrichment
@@ -8686,11 +8708,17 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
         p["name"] == "X-Required-Default"
             && p["description"] == "Required header for Self-Doc Middleware API"
     }));
-    assert_eq!(outer_op["responses"]["429"]["description"], "Too Many Requests");
+    assert_eq!(
+        outer_op["responses"]["429"]["description"],
+        "Too Many Requests"
+    );
     assert!(outer_op["responses"]["200"]["headers"]["X-RateLimit-Limit"]["example"].is_null());
 
     // K. Localization translates self-documented middleware strings too!
-    let es_spec = openapi_spec_for_locale(&app, "es").await.to_value().unwrap();
+    let es_spec = openapi_spec_for_locale(&app, "es")
+        .await
+        .to_value()
+        .unwrap();
     assert_eq!(
         es_spec["components"]["securitySchemes"]["TenantBearer"]["description"],
         "Token portador del inquilino"
@@ -8705,11 +8733,511 @@ async fn supports_self_documenting_middleware_guards_instance_inspection_and_pre
         "ID de traza distribuida"
     );
     assert!(
-        es_tenant["parameters"]
-            .as_array()
-            .unwrap()
+        es_tenant["parameters"].as_array().unwrap().iter().any(
+            |p| p["name"] == "X-Tenant-Id" && p["description"] == "Identificador del inquilino"
+        )
+    );
+}
+
+mod nullability_model_fixtures {
+    use laravel::db::Json as DbJson;
+    use laravel::model::{BelongsTo, HasMany, HasOne, model};
+    use laravel::time::Timestamp;
+    use laravel_rust_openapi_doc::OpenApiSchema;
+    use serde::{Deserialize, Serialize};
+
+    #[model]
+    #[derive(OpenApiSchema)]
+    pub struct OrgAccount {
+        pub id: i64,
+        pub name: String,
+    }
+
+    #[model]
+    #[derive(OpenApiSchema)]
+    pub struct ProfileRecord {
+        pub id: i64,
+        pub member_model_id: i64,
+        pub bio: Option<String>,
+    }
+
+    #[model]
+    #[derive(OpenApiSchema)]
+    pub struct NoteRecord {
+        pub id: i64,
+        pub member_model_id: i64,
+        pub body: String,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Debug, Clone, Serialize, Deserialize, OpenApiSchema)]
+    pub struct SettingsBlob {
+        pub theme: String,
+        pub accent: Option<String>,
+    }
+
+    #[model]
+    #[derive(OpenApiSchema)]
+    pub struct MemberModel {
+        pub id: i64,
+        pub org_account_id: i64,
+        pub email: String,
+        pub display_name: Option<String>,
+        pub last_login_at: Option<Timestamp>,
+        pub settings: DbJson<Option<SettingsBlob>>,
+        #[belongs_to]
+        pub org_account: BelongsTo<OrgAccount>,
+        #[has_one]
+        pub profile: HasOne<ProfileRecord>,
+        #[has_many]
+        pub notes: HasMany<NoteRecord>,
+    }
+}
+
+#[tokio::test]
+async fn decouples_nullability_from_omissibility_across_dtos_enums_models_and_queries() {
+    use laravel::Enum as LaravelEnum;
+    use laravel::db::Json as DbJson;
+    use laravel::validation::Sometimes;
+    use nullability_model_fixtures::MemberModel;
+    use std::sync::Arc;
+
+    #[allow(dead_code, clippy::ref_option)]
+    fn is_custom_skip(v: &Option<String>) -> bool {
+        v.as_deref().is_some_and(str::is_empty)
+    }
+
+    #[allow(dead_code)]
+    #[derive(Serialize, Deserialize, OpenApiSchema)]
+    struct NestedTarget {
+        id: u64,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Debug, Clone, Serialize, Deserialize, LaravelEnum, OpenApiSchema)]
+    #[serde(rename_all = "snake_case")]
+    enum FilterStatus {
+        Active,
+        Archived,
+    }
+
+    #[allow(dead_code)]
+    #[derive(OpenApiSchema)]
+    struct WrappedNullable(Option<String>);
+
+    #[allow(dead_code)]
+    #[derive(OpenApiSchema)]
+    struct WrappedSometimes(Sometimes<String>);
+
+    #[allow(dead_code)]
+    #[derive(OpenApiSchema)]
+    struct MatrixResponseDto {
+        // Plain T: required, non-null
+        required_str: String,
+        // Plain Option<T>: required, nullable (2-state, no #[openapi(required)] needed)
+        nullable_str: Option<String>,
+        nullable_nested: Option<NestedTarget>,
+        // Option<T> with #[openapi(optional)] and #[serde(default)]: not required, nullable
+        #[openapi(optional)]
+        opt_attr_nullable: Option<String>,
+        #[serde(default)]
+        serde_default_nullable: Option<String>,
+        // Sometimes<T>: not required, non-null (even with #[validate(required)])
+        sometimes_str: Sometimes<String>,
+        #[validate(required)]
+        sometimes_validated_req: Sometimes<String>,
+        // Sometimes<Option<T>>: not required, nullable (intentional tri-state)
+        sometimes_nullable: Sometimes<Option<String>>,
+        // skip_serializing_if = Option::is_none (all path variants): not required, non-null
+        #[serde(skip_serializing_if = "Option::is_none")]
+        skip_short: Option<String>,
+        #[serde(skip_serializing_if = "std::option::Option::is_none")]
+        skip_std: Option<String>,
+        #[serde(skip_serializing_if = "core::option::Option::is_none")]
+        skip_core: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        skip_nested: Option<NestedTarget>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[validate(one_of(["a", "b"]))]
+        skip_enum: Option<String>,
+        // Other skip_serializing_if predicates: not required, schema preserved
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        skip_vec: Vec<String>,
+        #[serde(skip_serializing_if = "is_custom_skip")]
+        skip_custom_opt: Option<String>,
+        // Explicit override: #[openapi(required)] on Sometimes<T>
+        #[openapi(required)]
+        forced_required_sometimes: Sometimes<String>,
+        // Wrappers forwarding IS_NULLABLE / IS_OPTIONAL_FIELD / IS_OMISSIBLE
+        boxed_nullable: Box<Option<String>>,
+        arc_sometimes: Arc<Sometimes<String>>,
+        db_json_sometimes: DbJson<Sometimes<String>>,
+        newtype_nullable: WrappedNullable,
+        newtype_sometimes: WrappedSometimes,
+    }
+
+    #[allow(dead_code)]
+    #[derive(OpenApiSchema)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum VariantMatrixEvent {
+        Record {
+            id: u64,
+            summary: Option<String>,
+            patch_title: Sometimes<String>,
+            #[validate(required)]
+            patch_required_title: Sometimes<String>,
+            patch_clearable: Sometimes<Option<String>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            note: Option<String>,
+            #[serde(skip_serializing_if = "std::option::Option::is_none")]
+            target: Option<NestedTarget>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            labels: Vec<String>,
+            #[openapi(optional)]
+            optional_meta: Option<String>,
+        },
+    }
+
+    #[allow(dead_code)]
+    #[derive(OpenApiSchema)]
+    #[serde(tag = "kind", rename_all = "snake_case", default)]
+    enum ContainerDefaultEvent {
+        Draft {
+            title: String,
+            #[validate(required)]
+            code: String,
+            #[validate(required)]
+            maybe_code: Sometimes<String>,
+        },
+    }
+
+    #[laravel::query]
+    #[derive(OpenApiSchema)]
+    struct SearchMatrixQuery {
+        pub org: String,
+        pub q: Option<String>,
+        pub status: Option<FilterStatus>,
+        #[validate(one_of(["asc", "desc"]))]
+        pub dir: Option<String>,
+        #[default = 20]
+        pub limit: u32,
+        #[openapi(required)]
+        pub explicit_required_opt: Option<String>,
+        #[validate(required)]
+        pub validated_required_opt: Option<String>,
+    }
+
+    #[allow(dead_code)]
+    #[derive(OpenApiSchema)]
+    struct OmissibleQueryParams {
+        #[validate(required)]
+        pub omissible_validated: Sometimes<Option<String>>,
+    }
+
+    async fn get_member() -> Json<MemberModel> {
+        unreachable!("schema introspection only")
+    }
+
+    async fn search_matrix(Query(_q): Query<SearchMatrixQuery>) -> NoContent {
+        NoContent
+    }
+
+    let app = Application::configure()
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                route.openapi().group(|route| {
+                    route
+                        .get("/matrix", legacy_ping)
+                        .json_response::<MatrixResponseDto>("200", "Matrix DTO");
+                    route.get("/member", get_member);
+                    route
+                        .get("/events", legacy_ping)
+                        .json_response::<VariantMatrixEvent>("200", "Variant matrix");
+                    route
+                        .get("/default-events", legacy_ping)
+                        .json_response::<ContainerDefaultEvent>("200", "Default events");
+                    route.get("/search", search_matrix);
+                });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let spec = openapi_spec(&app).await.to_value().unwrap();
+    let schemas = &spec["components"]["schemas"];
+
+    // 1. MatrixResponseDto
+    let dto = &schemas["MatrixResponseDto"];
+    let dto_props = &dto["properties"];
+    let dto_req: Vec<&str> = dto["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+
+    // Required fields: T, Option<T>, forced #[openapi(required)], and non-optional wrappers
+    for field in [
+        "required_str",
+        "nullable_str",
+        "nullable_nested",
+        "forced_required_sometimes",
+        "boxed_nullable",
+        "newtype_nullable",
+    ] {
+        assert!(
+            dto_req.contains(&field),
+            "expected `{field}` in required, got {dto_req:?}"
+        );
+    }
+
+    // Optional fields: #[openapi(optional)], #[serde(default)], Sometimes<T>, Sometimes<Option<T>>,
+    // skip_serializing_if, and optional wrappers
+    for field in [
+        "opt_attr_nullable",
+        "serde_default_nullable",
+        "sometimes_str",
+        "sometimes_validated_req",
+        "sometimes_nullable",
+        "skip_short",
+        "skip_std",
+        "skip_core",
+        "skip_nested",
+        "skip_enum",
+        "skip_vec",
+        "skip_custom_opt",
+        "arc_sometimes",
+        "db_json_sometimes",
+        "newtype_sometimes",
+    ] {
+        assert!(
+            !dto_req.contains(&field),
+            "did not expect `{field}` in required, got {dto_req:?}"
+        );
+    }
+
+    // Verify exact property schemas
+    assert_eq!(
+        dto_props["required_str"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        dto_props["nullable_str"],
+        serde_json::json!({ "type": ["string", "null"] })
+    );
+    assert_eq!(
+        dto_props["nullable_nested"],
+        serde_json::json!({
+            "anyOf": [{ "$ref": "#/components/schemas/NestedTarget" }, { "type": "null" }]
+        })
+    );
+    assert_eq!(
+        dto_props["opt_attr_nullable"],
+        serde_json::json!({ "type": ["string", "null"] })
+    );
+    assert_eq!(
+        dto_props["serde_default_nullable"],
+        serde_json::json!({ "type": ["string", "null"] })
+    );
+    assert_eq!(
+        dto_props["sometimes_str"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        dto_props["sometimes_validated_req"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        dto_props["sometimes_nullable"],
+        serde_json::json!({ "type": ["string", "null"] })
+    );
+    assert_eq!(
+        dto_props["skip_short"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        dto_props["skip_std"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        dto_props["skip_core"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        dto_props["skip_nested"],
+        serde_json::json!({ "$ref": "#/components/schemas/NestedTarget" })
+    );
+    assert_eq!(
+        dto_props["skip_enum"],
+        serde_json::json!({ "type": "string", "enum": ["a", "b"] })
+    );
+    assert_eq!(
+        dto_props["skip_vec"],
+        serde_json::json!({ "type": "array", "items": { "type": "string" } })
+    );
+    assert_eq!(
+        dto_props["skip_custom_opt"],
+        serde_json::json!({ "type": ["string", "null"] })
+    );
+
+    // 2. #[model] with nullable columns (required) AND relations (optional)
+    let member = &schemas["MemberModel"];
+    let member_req: Vec<&str> = member["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    for col in [
+        "id",
+        "org_account_id",
+        "email",
+        "display_name",
+        "last_login_at",
+        "settings",
+    ] {
+        assert!(
+            member_req.contains(&col),
+            "expected column `{col}` in MemberModel.required, got {member_req:?}"
+        );
+    }
+    for rel in [
+        "org_account",
+        "org_account_count",
+        "org_account_exists",
+        "profile",
+        "profile_count",
+        "profile_exists",
+        "notes",
+        "notes_count",
+        "notes_exists",
+    ] {
+        assert!(
+            !member_req.contains(&rel),
+            "expected relation `{rel}` to stay optional in MemberModel, got {member_req:?}"
+        );
+    }
+    assert_eq!(
+        member["properties"]["display_name"],
+        serde_json::json!({ "type": ["string", "null"] })
+    );
+    assert_eq!(
+        member["properties"]["last_login_at"],
+        serde_json::json!({ "type": ["string", "null"], "format": "date-time" })
+    );
+
+    // 3. Enum struct variants parity (Option<T>, Sometimes<T>, skip_serializing_if, container default)
+    let record_variant = &schemas["VariantMatrixEvent"]["oneOf"][0];
+    let variant_req: Vec<&str> = record_variant["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(variant_req, vec!["kind", "id", "summary"]);
+    assert_eq!(
+        record_variant["properties"]["summary"],
+        serde_json::json!({ "type": ["string", "null"] })
+    );
+    assert_eq!(
+        record_variant["properties"]["patch_title"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        record_variant["properties"]["patch_clearable"],
+        serde_json::json!({ "type": ["string", "null"] })
+    );
+    assert_eq!(
+        record_variant["properties"]["note"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        record_variant["properties"]["target"],
+        serde_json::json!({ "$ref": "#/components/schemas/NestedTarget" })
+    );
+    assert_eq!(
+        record_variant["properties"]["labels"],
+        serde_json::json!({ "type": "array", "items": { "type": "string" } })
+    );
+    assert_eq!(
+        record_variant["properties"]["optional_meta"],
+        serde_json::json!({ "type": ["string", "null"] })
+    );
+
+    let draft_variant = &schemas["ContainerDefaultEvent"]["oneOf"][0];
+    let draft_req: Vec<&str> = draft_variant["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    // `title` omitted via container #[serde(default)], `code` required via #[validate(required)],
+    // `maybe_code` omitted because Sometimes<T>::IS_OMISSIBLE = true.
+    assert_eq!(draft_req, vec!["kind", "code"]);
+
+    // 4. Query<SearchMatrixQuery> parameters
+    let search_params = spec["paths"]["/api/search"]["get"]["parameters"]
+        .as_array()
+        .unwrap();
+    let find_param = |name: &str| {
+        search_params
             .iter()
-            .any(|p| p["name"] == "X-Tenant-Id"
-                && p["description"] == "Identificador del inquilino")
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("missing query param `{name}`"))
+    };
+
+    assert_eq!(find_param("org")["required"], true);
+    assert_eq!(
+        find_param("org")["schema"],
+        serde_json::json!({ "type": "string" })
+    );
+
+    assert_eq!(find_param("q")["required"], false);
+    assert_eq!(
+        find_param("q")["schema"],
+        serde_json::json!({ "type": "string" })
+    );
+
+    assert_eq!(find_param("status")["required"], false);
+    assert_eq!(
+        find_param("status")["schema"],
+        serde_json::json!({ "$ref": "#/components/schemas/FilterStatus" })
+    );
+
+    assert_eq!(find_param("dir")["required"], false);
+    assert_eq!(
+        find_param("dir")["schema"],
+        serde_json::json!({ "type": "string", "enum": ["asc", "desc"] })
+    );
+
+    assert_eq!(find_param("limit")["required"], false);
+    assert_eq!(find_param("limit")["schema"]["default"], 20);
+
+    assert_eq!(find_param("explicit_required_opt")["required"], true);
+    assert_eq!(
+        find_param("explicit_required_opt")["schema"],
+        serde_json::json!({ "type": "string" })
+    );
+
+    assert_eq!(find_param("validated_required_opt")["required"], true);
+    assert_eq!(
+        find_param("validated_required_opt")["schema"],
+        serde_json::json!({ "type": "string" })
+    );
+
+    // Omissible Sometimes<Option<String>> with #[validate(required)] in as_parameters(Query)
+    let mut reg = laravel_rust_openapi_doc::SchemaRegistry::new();
+    let omissible_params = <OmissibleQueryParams as OpenApiSchema>::as_parameters(
+        &mut reg,
+        laravel_rust_openapi_doc::ParameterLocation::Query,
+    );
+    assert_eq!(omissible_params.len(), 1);
+    assert!(!omissible_params[0].required);
+    assert_eq!(
+        omissible_params[0].schema,
+        Some(serde_json::json!({ "type": "string" }))
     );
 }

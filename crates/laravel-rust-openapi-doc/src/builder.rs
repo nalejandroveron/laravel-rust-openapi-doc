@@ -10,13 +10,12 @@ use serde_json::{Value, json};
 use crate::config::{ErrorResponseFormat, OpenApiConfig};
 use crate::errors::OpenApiErrorVariant;
 use crate::middleware::{
-    MiddlewareDocContext, MiddlewareInstanceDoc, describe_localize,
-    describe_precognitive_requests, find_entries_for_guard, find_entries_for_middleware,
-    matches_short_name,
+    MiddlewareDocContext, MiddlewareInstanceDoc, describe_localize, describe_precognitive_requests,
+    find_entries_for_guard, find_entries_for_middleware, matches_short_name,
 };
 use crate::registry::find_handler_annotation;
 use crate::routing::{ExampleMutation, OpenApiCollector, RecordedRoute, join_uri};
-use crate::schema::SchemaRegistry;
+use crate::schema::{SchemaRegistry, strip_nullable};
 use crate::security::{AuthGuardChain, SecurityRequirement};
 use crate::spec::{
     CallbackSpec, Components, HeaderSpec, Info, LinkSpec, MediaTypeSpec, OPENAPI_VERSION,
@@ -946,7 +945,11 @@ fn resolve_active_middlewares<'a>(
 
     let mut extra_docs = Vec::new();
     if record.precognitive && !saw_precognitive {
-        extra_docs.push(evaluate_doc(config, schemas, describe_precognitive_requests));
+        extra_docs.push(evaluate_doc(
+            config,
+            schemas,
+            describe_precognitive_requests,
+        ));
     }
     if config.accept_language && !saw_localize {
         extra_docs.push(evaluate_doc(config, schemas, describe_localize));
@@ -1678,20 +1681,6 @@ fn expand_optional_openapi_paths(uri: &str) -> Vec<ExpandedPath> {
     expanded
 }
 
-fn strip_null_type(mut schema: serde_json::Value) -> serde_json::Value {
-    if let Some(obj) = schema.as_object_mut()
-        && let Some(serde_json::Value::Array(types)) = obj.get_mut("type")
-    {
-        types.retain(|t| t != "null");
-        if types.len() == 1
-            && let Some(single) = types.pop()
-        {
-            obj.insert("type".to_owned(), single);
-        }
-    }
-    schema
-}
-
 fn apply_path_parameters(
     draft: &mut crate::handler::OperationDraft,
     registry: &mut SchemaRegistry,
@@ -1720,7 +1709,7 @@ fn apply_path_parameters(
         if p.location == ParameterLocation::Path {
             p.required = true;
             if let Some(schema) = p.schema.take() {
-                p.schema = Some(strip_null_type(schema));
+                p.schema = Some(strip_nullable(schema));
             }
         }
     }
@@ -1750,7 +1739,7 @@ fn apply_path_parameters(
                 };
                 draft.parameters.push(ParameterSpec::path(
                     param.name.clone(),
-                    strip_null_type(schema),
+                    strip_nullable(schema),
                 ));
             }
         }
@@ -1769,7 +1758,7 @@ fn apply_path_parameters(
         {
             draft.parameters.push(ParameterSpec::path(
                 binding.parameter,
-                strip_null_type(binding.default_schema),
+                strip_nullable(binding.default_schema),
             ));
         }
     }
@@ -1832,7 +1821,7 @@ fn upsert_parameter(
                 }
                 param.required = true;
                 if let Some(schema) = param.schema.take() {
-                    param.schema = Some(strip_null_type(schema));
+                    param.schema = Some(strip_nullable(schema));
                 }
             }
 

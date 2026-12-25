@@ -136,6 +136,8 @@ fn expand_struct(
             let mut field_schema_arms = Vec::new();
             let mut encoding_stmts = Vec::new();
             let mut flatten_encoding_stmts = Vec::new();
+            let mut query_req_arms = Vec::new();
+            let mut flatten_query_req_stmts = Vec::new();
 
             let is_route_model = container.openapi_model || is_laravel_model_struct(named);
 
@@ -176,6 +178,13 @@ fn expand_struct(
                             __encodings.entry(__k).or_insert(__v);
                         }
                     });
+                    flatten_query_req_stmts.push(quote! {
+                        for __fp in <#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::as_parameters(registry, location) {
+                            if let ::core::option::Option::Some(__p) = __params.iter_mut().find(|p| p.name == __fp.name) {
+                                __p.required = __fp.required;
+                            }
+                        }
+                    });
                     continue;
                 }
 
@@ -209,24 +218,13 @@ fn expand_struct(
 
                 let constraints_expr = build_constraints_expr(&fa, field_doc.as_deref());
 
-                let has_default = container.serde_default
-                    || fa.serde_default
-                    || fa.has_default_attr
-                    || fa.serde_skip_serializing_if;
-
-                let required_expr = match fa.openapi_required {
-                    Some(true) => quote!(true),
-                    Some(false) => quote!(false),
-                    None => {
-                        if fa.validate_required {
-                            quote!(!<#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_OMISSIBLE)
-                        } else if has_default {
-                            quote!(false)
-                        } else {
-                            quote!(!<#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_OPTIONAL_FIELD)
-                        }
-                    }
-                };
+                let required_expr = build_field_required_expr(container, &fa, field_ty);
+                let query_required_expr = build_query_field_required_expr(container, &fa, field_ty);
+                query_req_arms.push(quote! {
+                    #wire_name => __p.required = #query_required_expr,
+                });
+                let strip_null_stmt =
+                    build_strip_null_stmt(&fa, field_ty, &format_ident!("__base"));
 
                 let confirmation_stmt = if fa.validate_confirmed {
                     let confirm_name = format!("{wire_name}_confirmation");
@@ -275,6 +273,7 @@ fn expand_struct(
                 prop_stmts.push(quote! {
                     {
                         let __base = <#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry);
+                        #strip_null_stmt
                         let __constraints = #constraints_expr;
                         let __field_schema = __constraints.apply(__base);
                         __properties.insert(::std::string::String::from(#wire_name), __field_schema);
@@ -313,6 +312,39 @@ fn expand_struct(
                     }
                 });
 
+            let as_parameters_fn = (!query_req_arms.is_empty()
+                || !flatten_query_req_stmts.is_empty())
+            .then(|| {
+                let direct_loop = (!query_req_arms.is_empty()).then(|| {
+                    quote! {
+                        for __p in &mut __params {
+                            match __p.name.as_str() {
+                                #(#query_req_arms)*
+                                _ => {}
+                            }
+                        }
+                    }
+                });
+                quote! {
+                    fn as_parameters(
+                        registry: &mut ::laravel_rust_openapi_doc::SchemaRegistry,
+                        location: ::laravel_rust_openapi_doc::spec::ParameterLocation,
+                    ) -> ::std::vec::Vec<::laravel_rust_openapi_doc::spec::ParameterSpec> {
+                        let __schema = Self::schema(registry);
+                        let mut __params =
+                            ::laravel_rust_openapi_doc::schema::parameters_from_object_schema(
+                                &__schema,
+                                location,
+                            );
+                        if location == ::laravel_rust_openapi_doc::spec::ParameterLocation::Query {
+                            #direct_loop
+                            #(#flatten_query_req_stmts)*
+                        }
+                        __params
+                    }
+                }
+            });
+
             let schema_impl = quote! {
                 impl #impl_generics ::laravel_rust_openapi_doc::OpenApiSchema for #ident #ty_generics #where_clause {
                     #auth_consts
@@ -323,6 +355,7 @@ fn expand_struct(
                     }
 
                     #property_encodings_fn
+                    #as_parameters_fn
 
                     fn schema(
                         registry: &mut ::laravel_rust_openapi_doc::SchemaRegistry,
@@ -457,6 +490,13 @@ fn expand_struct(
                         let __schema = __constraints.apply(__inner);
                         let __container_constraints = #container_extra;
                         __container_constraints.apply(__schema)
+                    }
+
+                    fn as_parameters(
+                        registry: &mut ::laravel_rust_openapi_doc::SchemaRegistry,
+                        location: ::laravel_rust_openapi_doc::spec::ParameterLocation,
+                    ) -> ::std::vec::Vec<::laravel_rust_openapi_doc::spec::ParameterSpec> {
+                        <#inner_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::as_parameters(registry, location)
                     }
                 }
             })
@@ -731,26 +771,25 @@ fn expand_enum(
                         continue;
                     }
                     let f_ident = f.ident.as_ref().expect("named variant field");
+                    let raw_name = f_ident.to_string();
+                    let raw_name = raw_name.strip_prefix("r#").unwrap_or(&raw_name);
                     let fname = fa
                         .serde_rename
                         .clone()
-                        .unwrap_or_else(|| f_ident.to_string());
+                        .unwrap_or_else(|| raw_name.to_owned());
                     let fty = &f.ty;
                     let field_doc = fa
                         .openapi_description
                         .clone()
                         .or_else(|| extract_doc_comment(&f.attrs));
                     let constraints = build_constraints_expr(&fa, field_doc.as_deref());
-                    let req = if let Some(explicit) = fa.openapi_required {
-                        quote!(#explicit)
-                    } else if fa.serde_default || fa.has_default_attr {
-                        quote!(false)
-                    } else {
-                        quote!(!<#fty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_OPTIONAL_FIELD)
-                    };
+                    let req = build_field_required_expr(container, &fa, fty);
+                    let strip_null_stmt =
+                        build_strip_null_stmt(&fa, fty, &format_ident!("__fschema"));
                     entries.push(quote! {
                         {
                             let __fschema = <#fty as ::laravel_rust_openapi_doc::OpenApiSchema>::schema_ref(registry);
+                            #strip_null_stmt
                             let __fconstraints = #constraints;
                             __vprops.insert(
                                 ::std::string::String::from(#fname),
@@ -1005,6 +1044,75 @@ fn expand_enum(
                 let __container_constraints = #container_extra;
                 __container_constraints.apply(__schema)
             }
+        }
+    })
+}
+
+fn build_field_required_expr(
+    container: &ContainerAttrs,
+    fa: &FieldAttrs,
+    field_ty: &Type,
+) -> TokenStream {
+    let has_default = container.serde_default
+        || fa.serde_default
+        || fa.has_default_attr
+        || fa.serde_skip_serializing_if;
+
+    match fa.openapi_required {
+        Some(true) => quote!(true),
+        Some(false) => quote!(false),
+        None => {
+            if fa.validate_required {
+                quote!(!<#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_OMISSIBLE)
+            } else if has_default {
+                quote!(false)
+            } else {
+                quote!(!<#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_OPTIONAL_FIELD)
+            }
+        }
+    }
+}
+
+fn build_query_field_required_expr(
+    container: &ContainerAttrs,
+    fa: &FieldAttrs,
+    field_ty: &Type,
+) -> TokenStream {
+    let has_default = container.serde_default
+        || fa.serde_default
+        || fa.has_default_attr
+        || fa.serde_skip_serializing_if;
+
+    match fa.openapi_required {
+        Some(true) => quote!(true),
+        Some(false) => quote!(false),
+        None => {
+            if fa.validate_required {
+                quote!(!<#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_OMISSIBLE)
+            } else if has_default {
+                quote!(false)
+            } else {
+                quote!(
+                    !(<#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_OPTIONAL_FIELD
+                        || <#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_NULLABLE)
+                )
+            }
+        }
+    }
+}
+
+fn build_strip_null_stmt(
+    fa: &FieldAttrs,
+    field_ty: &Type,
+    var_ident: &Ident,
+) -> Option<TokenStream> {
+    fa.is_skip_serializing_if_option_is_none().then(|| {
+        quote! {
+            let #var_ident = if <#field_ty as ::laravel_rust_openapi_doc::OpenApiSchema>::IS_NULLABLE {
+                ::laravel_rust_openapi_doc::schema::strip_nullable(#var_ident)
+            } else {
+                #var_ident
+            };
         }
     })
 }
@@ -1843,5 +1951,55 @@ mod tests {
         assert!(tagged_tokens.contains("Fired when a runner registers."));
         assert!(tagged_tokens.contains("Registered runner name."));
         assert!(tagged_tokens.contains("prod-macbook"));
+    }
+
+    #[test]
+    fn recognizes_option_is_none_skip_serializing_if_paths_and_expands_enum_parity() {
+        use crate::attrs::is_option_is_none_path;
+
+        assert!(is_option_is_none_path("Option::is_none"));
+        assert!(is_option_is_none_path("std::option::Option::is_none"));
+        assert!(is_option_is_none_path("::std::option::Option::is_none"));
+        assert!(is_option_is_none_path("core::option::Option::is_none"));
+        assert!(is_option_is_none_path("::core::option::Option::is_none"));
+        assert!(is_option_is_none_path(" Option :: is_none "));
+        assert!(!is_option_is_none_path("Vec::is_empty"));
+        assert!(!is_option_is_none_path("custom::Option::is_none"));
+        assert!(!is_option_is_none_path("is_none"));
+
+        let dto: syn::DeriveInput = parse_quote! {
+            struct Payload {
+                #[serde(skip_serializing_if = "Option::is_none")]
+                opt_short: Option<String>,
+                #[serde(skip_serializing_if = "std::option::Option::is_none")]
+                opt_std: Option<String>,
+                #[serde(skip_serializing_if = "core::option::Option::is_none")]
+                opt_core: Option<String>,
+                #[serde(skip_serializing_if = "Vec::is_empty")]
+                tags: Vec<String>,
+            }
+        };
+        let dto_tokens = expand(&dto).expect("expand dto").to_string();
+        assert_eq!(dto_tokens.matches("strip_nullable").count(), 3);
+        assert!(dto_tokens.contains("fn as_parameters"));
+
+        let enum_input: syn::DeriveInput = parse_quote! {
+            #[serde(tag = "kind", default)]
+            enum Event {
+                Updated {
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    note: Option<String>,
+                    #[validate(required)]
+                    title: Sometimes<String>,
+                    #[validate(required)]
+                    id: String,
+                    #[serde(skip_serializing_if = "Vec::is_empty")]
+                    tags: Vec<String>,
+                }
+            }
+        };
+        let enum_tokens = expand(&enum_input).expect("expand enum").to_string();
+        assert_eq!(enum_tokens.matches("strip_nullable").count(), 1);
+        assert!(enum_tokens.contains("IS_OMISSIBLE"));
     }
 }

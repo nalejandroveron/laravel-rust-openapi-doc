@@ -208,7 +208,7 @@ impl OpenApiSchema for serde_json::Map<String, Value> {
 
 impl<T: OpenApiSchema> OpenApiSchema for Option<T> {
     const IS_NULLABLE: bool = true;
-    const IS_OPTIONAL_FIELD: bool = true;
+    const IS_OPTIONAL_FIELD: bool = false;
     const IS_FILE_UPLOAD: bool = T::IS_FILE_UPLOAD;
 
     fn has_file_uploads() -> bool {

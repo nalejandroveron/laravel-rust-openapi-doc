@@ -30,8 +30,24 @@ use syn::{DeriveInput, Item, ItemFn, parse_macro_input};
 /// - Propagates container-level `#[validate(authenticated)]` (`REQUIRES_AUTH`) and
 ///   `#[validate(authorize(...))]` (`REQUIRES_AUTHORIZATION`) so `Valid<T>` / `ValidRequest<T>`
 ///   automatically infer `401` + authentication and `403 Forbidden`.
-/// - Keeps `Sometimes<T>` fields omissible (not in JSON Schema `required`) even when paired with
-///   `#[validate(required)]`.
+/// - Keeps nullability (`Option<T>`) decoupled from key omissibility (`IS_OPTIONAL_FIELD`) to
+///   avoid accidental OpenAPI 3.1 tri-state schemas (`T | null | undefined`):
+///   - `T` → in `required`, non-null schema.
+///   - `Option<T>` → in `required`, nullable schema (`value | null`), matching `serde`'s default
+///     serialization without requiring `#[openapi(required)]` on every nullable response/model field.
+///   - `Option<T>` with `#[serde(skip_serializing_if = "Option::is_none")]` (including
+///     `std::option::Option::is_none` / `core::option::Option::is_none`) → omitted from `required`
+///     with `null` stripped (non-null schema).
+///   - `Option<T>` with `#[serde(default)]`, `#[default]`, or `#[openapi(optional)]` → omitted
+///     from `required`, nullable schema.
+///   - `Sometimes<T>` → omitted from `required`, non-null schema (even with `#[validate(required)]`).
+///   - `Sometimes<Option<T>>` → omitted from `required`, nullable schema (intentional tri-state).
+///   - Unloaded model relations (`HasOne`, `BelongsTo`, `HasMany`, etc.) → omitted from `required`.
+///   - In `Query<T>` structs, `Option<T>` fields remain `required: false` with non-null schemas
+///     unless explicitly marked `#[openapi(required)]` or `#[validate(required)]`.
+///   - **Note for request DTOs**: bare `Option<T>` fields in JSON bodies are now included in
+///     `required` (accepting a value or `null`); use `Sometimes<T>`, `Sometimes<Option<T>>`,
+///     `#[serde(default)]`, or `#[openapi(optional)]` when the JSON key itself may be omitted.
 /// - Respects `#[serde(...)]` (`rename`, `rename_all` — including relationship aggregate keys —
 ///   `skip`, `skip_serializing`, `skip_deserializing`, `skip_serializing_if`, `default`,
 ///   `flatten`, `transparent`, and tagged/untagged enums) plus `#[default]` / `#[default = ...]`

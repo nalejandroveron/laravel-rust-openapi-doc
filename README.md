@@ -3,7 +3,7 @@
 OpenAPI **3.1.0** generation, validation-aware schema derivation, route introspection, CLI export, and interactive docs (Scalar / Swagger UI) for [`laravel-rust`](https://crates.io/crates/laravel-rust) 0.5 applications.
 
 - **Zero-boilerplate inference**: derives request bodies, path/query parameters, pagination, middleware headers/errors, and responses directly from handler signatures.
-- **Validation & model aware**: translates `#[validate(...)]`, `#[serde(...)]`, `#[model]`, `Sometimes<T>`, and Laravel built-in types into JSON Schema 2020-12.
+- **Validation & model aware**: translates `#[validate(...)]`, `#[serde(...)]`, `#[model]`, `Sometimes<T>`, and Laravel built-in types into JSON Schema 2020-12, with 2-state OpenAPI 3.1 nullability (`Option<T>` vs `Sometimes<T>` vs `skip_serializing_if = "Option::is_none"` — see [Schemas, Validation & Models](docs/schemas.md#nullability-optionality--wire-semantics)).
 - **RFC 9457 Problem Details**: aligns runtime HTTP errors (`ProblemJsonMiddleware`) with `#[derive(OpenApiErrors)]` schemas and examples out of the box.
 - **Laravel `lang` localization**: translates OpenAPI specs, Scalar/Swagger UI, and runtime `ProblemJsonMiddleware` errors via `laravel-rust` 0.5's `laravel::lang`, with `LocalizeMiddleware` (`Accept-Language` / `Content-Language`) and `laravel openapi:lang-publish`.
 - **Full OpenAPI 3.1.0 coverage**: all 5 security schemes, guard chains, `.domain(...)` servers, webhooks & callbacks, multipart/form encoding, reusable `components`, `links`, and `x-*` extensions.

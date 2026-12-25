@@ -227,14 +227,28 @@ fn sanitize_schema_name(name: &str) -> String {
     note = "add `#[derive(OpenApiSchema)]` to `{Self}`"
 )]
 pub trait OpenApiSchema: 'static {
-    /// Whether this type represents a nullable value (`Option<T>`).
+    /// Whether this type represents a nullable value (such as `Option<T>` or `Sometimes<Option<T>>`).
+    ///
+    /// Nullability is decoupled from field omissibility ([`Self::IS_OPTIONAL_FIELD`]): a plain
+    /// `Option<T>` field is nullable (`IS_NULLABLE = true`) and still required in JSON object
+    /// schemas (`IS_OPTIONAL_FIELD = false`), matching `serde`'s default serialization where `None`
+    /// emits `"field": null`. In [`ParameterLocation::Query`] parameter structs (`Query<T>`),
+    /// nullable fields remain `required: false` with non-null schemas unless explicitly marked
+    /// required (`#[openapi(required)]` or `#[validate(required)]`).
     const IS_NULLABLE: bool = false;
 
-    /// Whether omitting this field in JSON is valid (`Option<T>`, `Sometimes<T>`, or model relations).
+    /// Whether omitting this field key in JSON is valid (such as `Sometimes<T>` or unloaded
+    /// Laravel model relations like `HasOne`, `BelongsTo`, `HasMany`).
+    ///
+    /// Plain `Option<T>` sets `IS_OPTIONAL_FIELD = false` (key present, value nullable) to avoid
+    /// accidental OpenAPI 3.1 tri-state schemas (`T | null | undefined`). Use `Sometimes<T>`,
+    /// `Sometimes<Option<T>>`, `#[serde(skip_serializing_if = "...")]`, `#[serde(default)]`,
+    /// `#[default]`, or `#[openapi(optional)]` when a key may be omitted.
     const IS_OPTIONAL_FIELD: bool = false;
 
-    /// Whether omitting this field remains valid even when `#[validate(required)]` is present
-    /// (specifically `laravel::validation::Sometimes<T>`, where `required` means "non-empty if sent").
+    /// Whether omitting this field key remains valid even when `#[validate(required)]` is present
+    /// (specifically `laravel::validation::Sometimes<T>`, where `required` means "non-empty if
+    /// sent").
     const IS_OMISSIBLE: bool = false;
 
     /// Whether this type represents an uploaded binary file (`laravel::http::UploadedFile`).
@@ -357,8 +371,19 @@ pub fn parameters_from_object_schema(
             obj.remove("description");
             obj.remove("deprecated");
         }
-        let mut param = ParameterSpec::new(name.clone(), location, clean_schema)
-            .required(location == ParameterLocation::Path || required_set.contains(name.as_str()));
+        let is_nullable = schema_allows_null(&clean_schema);
+        let is_required = match location {
+            ParameterLocation::Path => true,
+            ParameterLocation::Query => required_set.contains(name.as_str()) && !is_nullable,
+            ParameterLocation::Header | ParameterLocation::Cookie => {
+                required_set.contains(name.as_str())
+            }
+        };
+        if is_nullable && matches!(location, ParameterLocation::Query | ParameterLocation::Path) {
+            clean_schema = strip_nullable(clean_schema);
+        }
+        let mut param =
+            ParameterSpec::new(name.clone(), location, clean_schema).required(is_required);
         if let Some(desc) = description {
             param = param.description(desc);
         }
@@ -432,6 +457,88 @@ pub fn make_nullable(mut schema: Value) -> Value {
         }
     }
     json!({ "anyOf": [schema, { "type": "null" }] })
+}
+
+/// Remove `null` from an OpenAPI 3.1 / JSON Schema 2020-12 nullable schema.
+///
+/// Inverse of [`make_nullable`]:
+/// - `{"type": ["string", "null"]}` becomes `{"type": "string"}`
+/// - `{"type": ["string", "null"], "enum": ["a", "b", null]}` becomes `{"type": "string", "enum": ["a", "b"]}`
+/// - `{"anyOf": [{"$ref": "..."}, {"type": "null"}]}` becomes `{"$ref": "..."}`
+/// - `{"type": "null"}` is returned unchanged
+pub fn strip_nullable(mut schema: Value) -> Value {
+    let Some(obj) = schema.as_object_mut() else {
+        return schema;
+    };
+
+    if let Some(ty) = obj.get_mut("type")
+        && let Value::Array(arr) = ty
+    {
+        let non_null: Vec<Value> = arr.iter().filter(|v| *v != "null").cloned().collect();
+        if !non_null.is_empty() && non_null.len() < arr.len() {
+            let mut iter = non_null.into_iter();
+            if let Some(first) = iter.next() {
+                *ty = if iter.len() == 0 {
+                    first
+                } else {
+                    let mut rest = Vec::with_capacity(iter.len() + 1);
+                    rest.push(first);
+                    rest.extend(iter);
+                    Value::Array(rest)
+                };
+            }
+            if let Some(Value::Array(enum_vals)) = obj.get_mut("enum") {
+                enum_vals.retain(|v| !v.is_null());
+            }
+            return schema;
+        }
+    }
+
+    if !obj.contains_key("type")
+        && let Some(Value::Array(enum_vals)) = obj.get_mut("enum")
+    {
+        if enum_vals.iter().any(|v| !v.is_null()) {
+            enum_vals.retain(|v| !v.is_null());
+        }
+        return schema;
+    }
+
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(Value::Array(branches)) = obj.get_mut(keyword) {
+            let orig_len = branches.len();
+            let has_non_null = branches.iter().any(|b| !is_null_only_schema(b));
+            if has_non_null {
+                branches.retain(|b| !is_null_only_schema(b));
+            }
+            if branches.len() < orig_len {
+                if branches.len() == 1
+                    && let Some(single) = branches.pop()
+                {
+                    obj.remove(keyword);
+                    if obj.is_empty() {
+                        return single;
+                    }
+                    if let Value::Object(mut inner) = single {
+                        for (k, v) in std::mem::take(obj) {
+                            inner.insert(k, v);
+                        }
+                        return Value::Object(inner);
+                    }
+                    return single;
+                }
+                return schema;
+            }
+        }
+    }
+
+    schema
+}
+
+fn is_null_only_schema(schema: &Value) -> bool {
+    let Some(obj) = schema.as_object() else {
+        return false;
+    };
+    obj.len() == 1 && obj.get("type").is_some_and(|t| t == "null")
 }
 
 fn schema_allows_null(schema: &Value) -> bool {
@@ -1027,6 +1134,145 @@ mod tests {
         assert_eq!(
             non_nullable_items["items"],
             json!({ "type": "string", "enum": ["a", "b"] })
+        );
+    }
+
+    #[test]
+    fn strip_nullable_inverts_make_nullable_and_preserves_siblings() {
+        assert_eq!(
+            strip_nullable(json!({ "type": ["string", "null"] })),
+            json!({ "type": "string" })
+        );
+        assert_eq!(
+            strip_nullable(json!({ "type": ["string", "integer", "null"] })),
+            json!({ "type": ["string", "integer"] })
+        );
+        assert_eq!(
+            strip_nullable(json!({ "type": ["string", "null"], "enum": ["a", "b", null] })),
+            json!({ "type": "string", "enum": ["a", "b"] })
+        );
+        assert_eq!(
+            strip_nullable(json!({ "enum": ["x", 1, null] })),
+            json!({ "enum": ["x", 1] })
+        );
+        assert_eq!(
+            strip_nullable(json!({
+                "anyOf": [{ "$ref": "#/components/schemas/User" }, { "type": "null" }]
+            })),
+            json!({ "$ref": "#/components/schemas/User" })
+        );
+        assert_eq!(
+            strip_nullable(json!({
+                "anyOf": [{ "$ref": "#/components/schemas/User" }, { "type": "null" }],
+                "description": "Assigned owner"
+            })),
+            json!({ "$ref": "#/components/schemas/User", "description": "Assigned owner" })
+        );
+        assert_eq!(
+            strip_nullable(json!({
+                "anyOf": [{ "type": "string" }, { "type": "integer" }, { "type": "null" }]
+            })),
+            json!({ "anyOf": [{ "type": "string" }, { "type": "integer" }] })
+        );
+        // Null-only schema is preserved unchanged
+        assert_eq!(
+            strip_nullable(json!({ "type": "null" })),
+            json!({ "type": "null" })
+        );
+        // Non-nullable schema is preserved unchanged (including nested nullable items)
+        let arr = json!({ "type": "array", "items": { "type": ["string", "null"] } });
+        assert_eq!(strip_nullable(arr.clone()), arr);
+    }
+
+    #[test]
+    fn option_sometimes_and_wrapper_trait_constants_decouple_nullability_and_omissibility() {
+        use std::borrow::Cow;
+        use std::rc::Rc;
+        use std::sync::Arc;
+
+        use laravel::validation::Sometimes;
+
+        const {
+            // T
+            assert!(!<String as OpenApiSchema>::IS_NULLABLE);
+            assert!(!<String as OpenApiSchema>::IS_OPTIONAL_FIELD);
+            assert!(!<String as OpenApiSchema>::IS_OMISSIBLE);
+
+            // Option<T>: nullable, NOT optional field
+            assert!(<Option<String> as OpenApiSchema>::IS_NULLABLE);
+            assert!(!<Option<String> as OpenApiSchema>::IS_OPTIONAL_FIELD);
+            assert!(!<Option<String> as OpenApiSchema>::IS_OMISSIBLE);
+
+            // Sometimes<T>: non-null, optional & omissible
+            assert!(!<Sometimes<String> as OpenApiSchema>::IS_NULLABLE);
+            assert!(<Sometimes<String> as OpenApiSchema>::IS_OPTIONAL_FIELD);
+            assert!(<Sometimes<String> as OpenApiSchema>::IS_OMISSIBLE);
+
+            // Sometimes<Option<T>>: nullable, optional & omissible (tri-state)
+            assert!(<Sometimes<Option<String>> as OpenApiSchema>::IS_NULLABLE);
+            assert!(<Sometimes<Option<String>> as OpenApiSchema>::IS_OPTIONAL_FIELD);
+            assert!(<Sometimes<Option<String>> as OpenApiSchema>::IS_OMISSIBLE);
+
+            // Wrapper types forward all three constants
+            assert!(<Box<Option<String>> as OpenApiSchema>::IS_NULLABLE);
+            assert!(!<Box<Option<String>> as OpenApiSchema>::IS_OPTIONAL_FIELD);
+            assert!(<Box<Sometimes<String>> as OpenApiSchema>::IS_OPTIONAL_FIELD);
+            assert!(<Box<Sometimes<String>> as OpenApiSchema>::IS_OMISSIBLE);
+
+            assert!(<Arc<Sometimes<Option<String>>> as OpenApiSchema>::IS_NULLABLE);
+            assert!(<Arc<Sometimes<Option<String>>> as OpenApiSchema>::IS_OPTIONAL_FIELD);
+            assert!(<Arc<Sometimes<Option<String>>> as OpenApiSchema>::IS_OMISSIBLE);
+
+            assert!(<Rc<Option<String>> as OpenApiSchema>::IS_NULLABLE);
+            assert!(!<Rc<Option<String>> as OpenApiSchema>::IS_OPTIONAL_FIELD);
+
+            assert!(!<Cow<'static, str> as OpenApiSchema>::IS_NULLABLE);
+            assert!(<Cow<'static, Sometimes<String>> as OpenApiSchema>::IS_OPTIONAL_FIELD);
+            assert!(<Cow<'static, Sometimes<String>> as OpenApiSchema>::IS_OMISSIBLE);
+        }
+    }
+
+    #[test]
+    fn parameters_from_object_schema_treats_nullable_query_fields_as_optional_non_null() {
+        let params = parameters_from_object_schema(
+            &json!({
+                "type": "object",
+                "properties": {
+                    "org": { "type": "string" },
+                    "q": { "type": ["string", "null"] },
+                    "status": {
+                        "anyOf": [
+                            { "$ref": "#/components/schemas/Status" },
+                            { "type": "null" }
+                        ]
+                    },
+                    "sort": { "type": ["string", "null"], "enum": ["asc", "desc", null] }
+                },
+                "required": ["org", "q", "status", "sort"]
+            }),
+            ParameterLocation::Query,
+        );
+
+        let org = params.iter().find(|p| p.name == "org").unwrap();
+        assert!(org.required);
+        assert_eq!(org.schema, Some(json!({ "type": "string" })));
+
+        let q = params.iter().find(|p| p.name == "q").unwrap();
+        assert!(!q.required);
+        assert_eq!(q.schema, Some(json!({ "type": "string" })));
+
+        let status = params.iter().find(|p| p.name == "status").unwrap();
+        assert!(!status.required);
+        assert_eq!(
+            status.schema,
+            Some(json!({ "$ref": "#/components/schemas/Status" }))
+        );
+
+        let sort = params.iter().find(|p| p.name == "sort").unwrap();
+        assert!(!sort.required);
+        assert_eq!(
+            sort.schema,
+            Some(json!({ "type": "string", "enum": ["asc", "desc"] }))
         );
     }
 }
