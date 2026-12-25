@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/nalejandroveron/laravel-rust-openapi-doc/compare/laravel-rust-openapi-doc-v0.3.0...laravel-rust-openapi-doc-v0.4.0) - 2026-12-25
+
+### Added
+
+- [**breaking**] decouple Option<T> nullability from OpenAPI field omissibility
+- add self-documenting middleware and request-guard system
+
+### Other
+
+- format code with rustfmt
+- standardize GitHub templates and README header
+- standardize workspace layout under crates/
+
 ## [0.3.0](https://github.com/nalejandroveron/laravel-rust-openapi-doc/compare/laravel-rust-openapi-doc-v0.2.0...laravel-rust-openapi-doc-v0.3.0) - 2026-12-23
 
 ### Added

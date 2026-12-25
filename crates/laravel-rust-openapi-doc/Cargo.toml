@@ -22,7 +22,7 @@ workspace = true
 indexmap = { version = "2", features = ["serde"] }
 inventory = "0.3"
 laravel = { package = "laravel-rust", version = "0.5", default-features = false }
-laravel-rust-openapi-doc-macros = { path = "../laravel-rust-openapi-doc-macros", version = "0.3.0" }
+laravel-rust-openapi-doc-macros = { path = "../laravel-rust-openapi-doc-macros", version = "0.4.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
