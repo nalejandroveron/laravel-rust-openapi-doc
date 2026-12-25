@@ -21,7 +21,7 @@ Add `#[derive(OpenApiErrors)]` alongside `thiserror::Error` and `laravel::errors
 | --- | --- |
 | `#[status(401)]` / `#[status(StatusCode::CONFLICT)]` / `#[openapi(status = ...)]` | Sets HTTP status code on a variant or container (defaults to `500`) |
 | `#[error("...")]` / `#[openapi(detail = "...")]` | Sets RFC 9457 `detail` in examples (`#[openapi(detail = ...)]` overrides `#[error(...)]`, useful when `thiserror` uses `{0}` placeholders) |
-| `#[error_type("...")]` / `#[openapi(type = "...")]` | Sets machine-readable RFC 9457 `type` in both OpenAPI examples and runtime responses (`OpenApiErrors::error_type(&self)`) |
+| `#[error_type("...")]` / `#[openapi(type = "...")]` | Sets machine-readable RFC 9457 `type` in OpenAPI `allOf` response schemas (`enum`), examples, and runtime responses (`OpenApiErrors::error_type(&self)`) |
 | `///` doc comment / `#[openapi(description = "...")]` | Sets OpenAPI response description (falls back to `detail`, then HTTP reason phrase) |
 | `#[openapi(example_name = "...")]` | Overrides the named example key when multiple variants share a status code (defaults to variant name) |
 | `#[openapi(skip)]` | Excludes internal variants from the spec |
@@ -122,6 +122,7 @@ pub fn routes(route: &mut Router) {
 ### Grouping, Deduplication & Precedence
 
 - Variants from return types, groups, handler attributes, and routes are grouped by HTTP status code and deduplicated by `(status, error_type, detail)`.
+- When `ProblemDetails` variants for a status declare `#[error_type("...")]` / `#[openapi(type = "...")]`, the response schema extends `#/components/schemas/ProblemDetails` via `allOf` with a deduplicated `enum` for `type` (marking `type` required when every `ProblemDetails` variant for that status declares an `error_type`, and leaving `type` optional when typed and untyped variants share a status). Statuses with no `error_type` emit plain `#/components/schemas/ProblemDetails`.
 - A status with **one variant** emits a singular `example`; a status with **multiple distinct variants** emits a bulleted Markdown `description` and named `examples` keyed by variant name.
 - Existing inferred headers and links on the same status (e.g., `Throttle`'s `429` `Retry-After` / `X-RateLimit-*` headers) are preserved.
 - Explicit `#[openapi(response(status = ..., ...))]` or route `.response(...)` always overrides `OpenApiErrors`.

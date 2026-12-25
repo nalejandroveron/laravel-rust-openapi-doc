@@ -353,7 +353,7 @@ pub(crate) fn build_error_responses(
                     .unwrap_or(PROBLEM_JSON_MEDIA_TYPE);
                 ResponseSpec::media(description, media_type, body_fn(registry))
             } else {
-                let schema = registry.problem_details_schema();
+                let schema = build_problem_details_schema(&[variant], registry);
                 let example = build_problem_example(
                     status,
                     variant.error_type.as_deref(),
@@ -393,6 +393,7 @@ pub(crate) fn build_error_responses(
 
                 let mut per_media: IndexMap<String, MediaAccumulator> = IndexMap::new();
                 let mut used_names: HashSet<String> = HashSet::new();
+                let mut problem_schema: Option<Value> = None;
 
                 for variant in &group {
                     let media_type = if variant.body_schema.is_some() {
@@ -406,7 +407,13 @@ pub(crate) fn build_error_responses(
                     let schema = if let Some(body_fn) = variant.body_schema {
                         body_fn(registry)
                     } else {
-                        registry.problem_details_schema()
+                        problem_schema
+                            .get_or_insert_with(|| {
+                                let problem_variants: Vec<&OpenApiErrorVariant> =
+                                    group.iter().filter(|v| v.body_schema.is_none()).collect();
+                                build_problem_details_schema(&problem_variants, registry)
+                            })
+                            .clone()
                     };
 
                     let entry = per_media.entry(media_type.to_owned()).or_default();
@@ -444,7 +451,8 @@ pub(crate) fn build_error_responses(
                 }
                 resp
             } else {
-                let schema = registry.problem_details_schema();
+                let problem_variants: Vec<&OpenApiErrorVariant> = group.iter().collect();
+                let schema = build_problem_details_schema(&problem_variants, registry);
                 let mut media = MediaTypeSpec::new(schema);
                 let mut used_names: HashSet<String> = HashSet::new();
                 for variant in &group {
@@ -469,6 +477,58 @@ pub(crate) fn build_error_responses(
     }
 
     out
+}
+
+fn build_problem_details_schema(
+    variants: &[&OpenApiErrorVariant],
+    registry: &mut SchemaRegistry,
+) -> Value {
+    let base_ref = registry.problem_details_schema();
+
+    let mut error_types: Vec<&str> = Vec::new();
+    let mut seen_types: HashSet<&str> = HashSet::new();
+    let mut has_untyped = false;
+
+    for variant in variants {
+        if let Some(error_type) = variant.error_type.as_deref() {
+            if seen_types.insert(error_type) {
+                error_types.push(error_type);
+            }
+        } else {
+            has_untyped = true;
+        }
+    }
+
+    if error_types.is_empty() {
+        return base_ref;
+    }
+
+    let enum_values: Vec<Value> = error_types
+        .into_iter()
+        .map(|code| Value::String(code.to_owned()))
+        .collect();
+
+    let mut narrowing = Map::new();
+    narrowing.insert("type".to_owned(), Value::String("object".to_owned()));
+    narrowing.insert(
+        "properties".to_owned(),
+        json!({
+            "type": {
+                "type": "string",
+                "enum": enum_values
+            }
+        }),
+    );
+    if !has_untyped {
+        narrowing.insert("required".to_owned(), json!(["type"]));
+    }
+
+    json!({
+        "allOf": [
+            base_ref,
+            Value::Object(narrowing)
+        ]
+    })
 }
 
 fn canonical_reason(status: u16) -> &'static str {
@@ -528,10 +588,28 @@ mod tests {
 
         assert_eq!(responses.len(), 3);
 
-        // 401 collapsed to a single example with `type`
+        // 401 collapsed to a single example with `type` and narrowed `allOf` schema
         let (code_401, resp_401) = &responses[0];
         assert_eq!(code_401, "401");
         let media_401 = &resp_401.content[PROBLEM_JSON_MEDIA_TYPE];
+        assert_eq!(
+            media_401.schema,
+            json!({
+                "allOf": [
+                    { "$ref": "#/components/schemas/ProblemDetails" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["INVALID_POLL_SECRET"]
+                            }
+                        },
+                        "required": ["type"]
+                    }
+                ]
+            })
+        );
         assert!(media_401.examples.is_empty());
         assert_eq!(
             media_401.example,
@@ -543,19 +621,41 @@ mod tests {
             }))
         );
 
-        // 409 kept both because error_type differs
+        // 409 kept both because error_type differs, with ordered `enum` + required `type`
         let (code_409, resp_409) = &responses[1];
         assert_eq!(code_409, "409");
         let media_409 = &resp_409.content[PROBLEM_JSON_MEDIA_TYPE];
+        assert_eq!(
+            media_409.schema,
+            json!({
+                "allOf": [
+                    { "$ref": "#/components/schemas/ProblemDetails" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["CONFLICT_A", "CONFLICT_B"]
+                            }
+                        },
+                        "required": ["type"]
+                    }
+                ]
+            })
+        );
         assert!(media_409.example.is_none());
         assert_eq!(media_409.examples.len(), 2);
         assert!(media_409.examples.contains_key("ConflictA"));
         assert!(media_409.examples.contains_key("ConflictB"));
 
-        // 410 kept 2 (Expired + AlreadyConsumed), omitted `type` field
+        // 410 kept 2 (Expired + AlreadyConsumed), omitted `type` field -> plain ProblemDetails ref
         let (code_410, resp_410) = &responses[2];
         assert_eq!(code_410, "410");
         let media_410 = &resp_410.content[PROBLEM_JSON_MEDIA_TYPE];
+        assert_eq!(
+            media_410.schema,
+            json!({ "$ref": "#/components/schemas/ProblemDetails" })
+        );
         assert_eq!(media_410.examples.len(), 2);
         let expired_val = media_410.examples["Expired"]
             .as_item()
@@ -566,5 +666,261 @@ mod tests {
         assert!(expired_val.get("type").is_none());
         assert_eq!(expired_val["status"], 410);
         assert_eq!(expired_val["title"], "Gone");
+    }
+
+    #[test]
+    fn narrows_problem_details_schema_for_single_multi_deduped_untyped_and_mixed_variants() {
+        let mut registry = SchemaRegistry::new();
+        let responses = build_error_responses(
+            vec![
+                // 400: single untyped variant -> bare $ref
+                OpenApiErrorVariant::new(400, "BadPayload").detail("Malformed payload."),
+                // 401: single typed variant -> allOf with 1-element enum & required type
+                OpenApiErrorVariant::new(401, "InvalidSecret")
+                    .detail("Invalid secret.")
+                    .error_type("INVALID_SECRET"),
+                // 409: multiple variants sharing an error_type with different details + another type
+                OpenApiErrorVariant::new(409, "FirstDup")
+                    .detail("First conflict reason.")
+                    .error_type("CONFLICT_CODE"),
+                OpenApiErrorVariant::new(409, "SecondDistinct")
+                    .detail("Distinct conflict reason.")
+                    .error_type("OTHER_CONFLICT"),
+                OpenApiErrorVariant::new(409, "SecondDup")
+                    .detail("Second conflict reason.")
+                    .error_type("CONFLICT_CODE"),
+                // 410: mixed typed + untyped variants -> allOf with enum, NO required
+                OpenApiErrorVariant::new(410, "Expired")
+                    .detail("Pairing expired.")
+                    .error_type("PAIRING_EXPIRED"),
+                OpenApiErrorVariant::new(410, "GoneUntyped").detail("Resource no longer exists."),
+                OpenApiErrorVariant::new(410, "Consumed")
+                    .detail("Pairing already consumed.")
+                    .error_type("PAIRING_ALREADY_CONSUMED"),
+            ],
+            &mut registry,
+        );
+
+        assert_eq!(responses.len(), 4);
+
+        // 400: plain ProblemDetails $ref
+        let (code_400, resp_400) = &responses[0];
+        assert_eq!(code_400, "400");
+        assert_eq!(resp_400.description, "Malformed payload.");
+        let media_400 = &resp_400.content[PROBLEM_JSON_MEDIA_TYPE];
+        assert_eq!(
+            media_400.schema,
+            json!({ "$ref": "#/components/schemas/ProblemDetails" })
+        );
+        assert_eq!(
+            media_400.example,
+            Some(json!({
+                "title": "Bad Request",
+                "status": 400,
+                "detail": "Malformed payload."
+            }))
+        );
+
+        // 401: single typed variant
+        let (code_401, resp_401) = &responses[1];
+        assert_eq!(code_401, "401");
+        assert_eq!(resp_401.description, "Invalid secret.");
+        let media_401 = &resp_401.content[PROBLEM_JSON_MEDIA_TYPE];
+        assert_eq!(
+            media_401.schema,
+            json!({
+                "allOf": [
+                    { "$ref": "#/components/schemas/ProblemDetails" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["INVALID_SECRET"]
+                            }
+                        },
+                        "required": ["type"]
+                    }
+                ]
+            })
+        );
+        assert_eq!(
+            media_401.example,
+            Some(json!({
+                "type": "INVALID_SECRET",
+                "title": "Unauthorized",
+                "status": 401,
+                "detail": "Invalid secret."
+            }))
+        );
+
+        // 409: deduplicated enum preserving declaration order, all 3 named examples kept
+        let (code_409, resp_409) = &responses[2];
+        assert_eq!(code_409, "409");
+        let media_409 = &resp_409.content[PROBLEM_JSON_MEDIA_TYPE];
+        assert_eq!(
+            media_409.schema,
+            json!({
+                "allOf": [
+                    { "$ref": "#/components/schemas/ProblemDetails" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["CONFLICT_CODE", "OTHER_CONFLICT"]
+                            }
+                        },
+                        "required": ["type"]
+                    }
+                ]
+            })
+        );
+        assert_eq!(media_409.examples.len(), 3);
+        assert!(media_409.examples.contains_key("FirstDup"));
+        assert!(media_409.examples.contains_key("SecondDistinct"));
+        assert!(media_409.examples.contains_key("SecondDup"));
+
+        // 410: mixed typed + untyped -> enum present, `required` omitted
+        let (code_410, resp_410) = &responses[3];
+        assert_eq!(code_410, "410");
+        let media_410 = &resp_410.content[PROBLEM_JSON_MEDIA_TYPE];
+        assert_eq!(
+            media_410.schema,
+            json!({
+                "allOf": [
+                    { "$ref": "#/components/schemas/ProblemDetails" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["PAIRING_EXPIRED", "PAIRING_ALREADY_CONSUMED"]
+                            }
+                        }
+                    }
+                ]
+            })
+        );
+        assert!(media_410.schema["allOf"][1].get("required").is_none());
+        assert_eq!(media_410.examples.len(), 3);
+
+        // components.schemas.ProblemDetails remains completely unchanged
+        let problem_details = &registry.schemas()["ProblemDetails"];
+        assert_eq!(problem_details["properties"]["type"]["type"], "string");
+        assert!(problem_details["properties"]["type"].get("enum").is_none());
+        assert_eq!(
+            problem_details["required"],
+            json!(["title", "status", "detail"])
+        );
+    }
+
+    #[test]
+    fn narrows_problem_details_when_mixed_with_custom_body_on_same_status() {
+        fn custom_body_schema(registry: &mut SchemaRegistry) -> Value {
+            struct CustomErrorBody;
+            registry.register_named::<CustomErrorBody>("CustomErrorBody", |_| {
+                json!({
+                    "type": "object",
+                    "properties": { "code": { "type": "string" } },
+                    "required": ["code"]
+                })
+            })
+        }
+
+        let mut registry = SchemaRegistry::new();
+        let responses = build_error_responses(
+            vec![
+                // 409: custom body on application/problem+json + two typed ProblemDetails variants
+                OpenApiErrorVariant::new(409, "CustomConflict")
+                    .detail("Custom conflict payload.")
+                    .body_schema(custom_body_schema),
+                OpenApiErrorVariant::new(409, "AlreadyApproved")
+                    .detail("Already approved.")
+                    .error_type("ALREADY_APPROVED"),
+                OpenApiErrorVariant::new(409, "WrongOrg")
+                    .detail("Wrong org.")
+                    .error_type("WRONG_ORG"),
+                // 422: custom body on application/json + mixed typed/untyped ProblemDetails
+                OpenApiErrorVariant::new(422, "CustomJsonError")
+                    .detail("Custom JSON payload.")
+                    .body_schema(custom_body_schema)
+                    .content_type("application/json"),
+                OpenApiErrorVariant::new(422, "InvalidState")
+                    .detail("Invalid state.")
+                    .error_type("INVALID_STATE"),
+                OpenApiErrorVariant::new(422, "GenericUnprocessable")
+                    .detail("Generic unprocessable."),
+            ],
+            &mut registry,
+        );
+
+        assert_eq!(responses.len(), 2);
+
+        // 409: oneOf combines CustomErrorBody with a single narrowed ProblemDetails schema
+        let (code_409, resp_409) = &responses[0];
+        assert_eq!(code_409, "409");
+        let media_409 = &resp_409.content[PROBLEM_JSON_MEDIA_TYPE];
+        assert_eq!(
+            media_409.schema,
+            json!({
+                "oneOf": [
+                    { "$ref": "#/components/schemas/CustomErrorBody" },
+                    {
+                        "allOf": [
+                            { "$ref": "#/components/schemas/ProblemDetails" },
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "type": {
+                                        "type": "string",
+                                        "enum": ["ALREADY_APPROVED", "WRONG_ORG"]
+                                    }
+                                },
+                                "required": ["type"]
+                            }
+                        ]
+                    }
+                ]
+            })
+        );
+        assert_eq!(media_409.examples.len(), 2);
+        assert!(media_409.examples.contains_key("AlreadyApproved"));
+        assert!(media_409.examples.contains_key("WrongOrg"));
+
+        // 422: application/json keeps CustomErrorBody; application/problem+json gets narrowed
+        // ProblemDetails without `required: ["type"]` (mixed typed + untyped)
+        let (code_422, resp_422) = &responses[1];
+        assert_eq!(code_422, "422");
+        assert_eq!(
+            resp_422.content["application/json"].schema,
+            json!({ "$ref": "#/components/schemas/CustomErrorBody" })
+        );
+        assert_eq!(
+            resp_422.content[PROBLEM_JSON_MEDIA_TYPE].schema,
+            json!({
+                "allOf": [
+                    { "$ref": "#/components/schemas/ProblemDetails" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["INVALID_STATE"]
+                            }
+                        }
+                    }
+                ]
+            })
+        );
+        assert_eq!(resp_422.content[PROBLEM_JSON_MEDIA_TYPE].examples.len(), 2);
+
+        // ProblemDetails base schema still registered and unchanged
+        let problem_details = &registry.schemas()["ProblemDetails"];
+        assert!(problem_details["properties"]["type"].get("enum").is_none());
+        assert_eq!(
+            problem_details["required"],
+            json!(["title", "status", "detail"])
+        );
     }
 }

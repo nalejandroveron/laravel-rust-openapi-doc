@@ -7373,6 +7373,7 @@ async fn supports_openapi_errors_derive_deduplication_and_runtime_problem_json()
     let problem_schema = &spec["components"]["schemas"]["ProblemDetails"];
     assert_eq!(problem_schema["properties"]["type"]["type"], "string");
     assert!(problem_schema["properties"]["type"].get("format").is_none());
+    assert!(problem_schema["properties"]["type"].get("enum").is_none());
     assert_eq!(
         problem_schema["required"],
         serde_json::json!(["title", "status", "detail"])
@@ -7394,12 +7395,26 @@ async fn supports_openapi_errors_derive_deduplication_and_runtime_problem_json()
         // Skipped 500 Internal variant is NOT emitted
         assert!(responses.get("500").is_none());
 
-        // 401: single variant -> singular `example` with `type`
+        // 401: single typed variant -> narrowed `allOf` schema + singular `example` with `type`
         let r401 = &responses["401"];
         assert_eq!(r401["description"], "Invalid pairing poll secret.");
         assert_eq!(
-            r401["content"]["application/problem+json"]["schema"]["$ref"],
-            "#/components/schemas/ProblemDetails"
+            r401["content"]["application/problem+json"]["schema"],
+            serde_json::json!({
+                "allOf": [
+                    { "$ref": "#/components/schemas/ProblemDetails" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["INVALID_POLL_SECRET"]
+                            }
+                        },
+                        "required": ["type"]
+                    }
+                ]
+            })
         );
         assert_eq!(
             r401["content"]["application/problem+json"]["example"],
@@ -7411,8 +7426,26 @@ async fn supports_openapi_errors_derive_deduplication_and_runtime_problem_json()
             })
         );
 
-        // 409: 2 variants -> named `examples`, both with `type`
+        // 409: 2 typed variants -> narrowed `allOf` schema with ordered `enum` + named `examples`
         let r409 = &responses["409"];
+        assert_eq!(
+            r409["content"]["application/problem+json"]["schema"],
+            serde_json::json!({
+                "allOf": [
+                    { "$ref": "#/components/schemas/ProblemDetails" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["ALREADY_APPROVED", "RUNNER_BELONGS_TO_ANOTHER_ORG"]
+                            }
+                        },
+                        "required": ["type"]
+                    }
+                ]
+            })
+        );
         let r409_examples = &r409["content"]["application/problem+json"]["examples"];
         assert_eq!(
             r409_examples["AlreadyApproved"]["value"],
@@ -7433,8 +7466,12 @@ async fn supports_openapi_errors_derive_deduplication_and_runtime_problem_json()
             })
         );
 
-        // 410: 2 variants -> named `examples`, BOTH without `type` field
+        // 410: 2 untyped variants -> plain ProblemDetails `$ref` + named `examples` without `type`
         let r410 = &responses["410"];
+        assert_eq!(
+            r410["content"]["application/problem+json"]["schema"],
+            serde_json::json!({ "$ref": "#/components/schemas/ProblemDetails" })
+        );
         let r410_examples = &r410["content"]["application/problem+json"]["examples"];
         assert_eq!(
             r410_examples["Expired"]["value"],
@@ -7461,8 +7498,27 @@ async fn supports_openapi_errors_derive_deduplication_and_runtime_problem_json()
     }
 
     // 3-param deduplication across concrete Result + #[openapi(errors(...))] + route `.errors::<E>()`
-    let dedup_401 = &spec["paths"]["/api/poll/deduped"]["post"]["responses"]["401"]["content"]["application/problem+json"]
-        ["examples"];
+    let dedup_401_media = &spec["paths"]["/api/poll/deduped"]["post"]["responses"]["401"]["content"]
+        ["application/problem+json"];
+    assert_eq!(
+        dedup_401_media["schema"],
+        serde_json::json!({
+            "allOf": [
+                { "$ref": "#/components/schemas/ProblemDetails" },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["INVALID_POLL_SECRET", "REVOKED_POLL_SECRET"]
+                        }
+                    },
+                    "required": ["type"]
+                }
+            ]
+        })
+    );
+    let dedup_401 = &dedup_401_media["examples"];
     assert_eq!(
         dedup_401.as_object().unwrap().len(),
         2,
@@ -7790,6 +7846,24 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
         "Comprueba si la solicitud de emparejamiento tuvo éxito."
     );
     assert_eq!(
+        es_poll["responses"]["401"]["content"]["application/problem+json"]["schema"],
+        serde_json::json!({
+            "allOf": [
+                { "$ref": "#/components/schemas/ProblemDetails" },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["INVALID_POLL_SECRET"]
+                        }
+                    },
+                    "required": ["type"]
+                }
+            ]
+        })
+    );
+    assert_eq!(
         es_poll["responses"]["401"]["content"]["application/problem+json"]["example"],
         serde_json::json!({
             "type": "INVALID_POLL_SECRET",
@@ -7801,6 +7875,23 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
     assert_eq!(
         es_poll["responses"]["410"]["description"],
         "- `EXPIRED`: Este código de emparejamiento ha expirado.\n- Esta solicitud de emparejamiento ya fue consumida."
+    );
+    assert_eq!(
+        es_poll["responses"]["410"]["content"]["application/problem+json"]["schema"],
+        serde_json::json!({
+            "allOf": [
+                { "$ref": "#/components/schemas/ProblemDetails" },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["EXPIRED"]
+                        }
+                    }
+                }
+            ]
+        })
     );
     assert_eq!(
         es_poll["responses"]["410"]["content"]["application/problem+json"]["examples"]["Expired"]["value"],
@@ -7967,6 +8058,8 @@ async fn supports_laravel_lang_localization_across_errors_specs_docs_and_cli() {
     assert_eq!(fr_json["Invalid pairing poll secret."], "");
     assert_eq!(fr_json["Unauthorized"], "");
     assert_eq!(fr_json["Gone"], "");
+    assert!(fr_json.get("INVALID_POLL_SECRET").is_none());
+    assert!(fr_json.get("EXPIRED").is_none());
 
     // Re-running is idempotent
     app.command("openapi:lang-publish fr")
@@ -9239,5 +9332,272 @@ async fn decouples_nullability_from_omissibility_across_dtos_enums_models_and_qu
     assert_eq!(
         omissible_params[0].schema,
         Some(serde_json::json!({ "type": "string" }))
+    );
+}
+
+#[tokio::test]
+async fn emits_typed_error_type_enums_in_problem_details_error_schemas() {
+    use laravel::errors::Status;
+    use laravel::http::StatusCode;
+
+    #[derive(Debug, Serialize, OpenApiSchema)]
+    struct CustomConflictBody {
+        retry_token: String,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+    enum TypedErrorMatrix {
+        // 400: single untyped variant -> plain ProblemDetails $ref
+        #[error("Malformed request.")]
+        #[status(400)]
+        Malformed,
+
+        // 401: single typed variant -> allOf with required type + 1-element enum + singular example
+        #[error("Poll secret is invalid.")]
+        #[status(401)]
+        #[error_type("INVALID_POLL_SECRET")]
+        InvalidPollSecret,
+
+        // 404: multiple untyped variants -> plain ProblemDetails $ref
+        #[error("Runner not found.")]
+        #[status(404)]
+        RunnerNotFound,
+
+        #[error("Organization not found.")]
+        #[status(404)]
+        OrgNotFound,
+
+        // 409: multiple typed variants with distinct codes + duplicate code with different detail
+        #[error("Pairing request has already been approved.")]
+        #[status(StatusCode::CONFLICT)]
+        #[error_type("PAIRING_CONFLICT")]
+        AlreadyApproved,
+
+        #[error("Runner belongs to another organization.")]
+        #[status(409)]
+        #[openapi(type = "WRONG_ORGANIZATION")]
+        WrongOrganization,
+
+        #[error("Pairing request is locked by another operation.")]
+        #[status(409)]
+        #[error_type("PAIRING_CONFLICT")]
+        LockedByOtherOperation,
+
+        // 410: mixed typed + untyped variants -> allOf with enum, `type` NOT required
+        #[error("Pairing code has expired.")]
+        #[status(410)]
+        #[error_type("PAIRING_EXPIRED")]
+        PairingExpired,
+
+        #[error("Pairing session is no longer available.")]
+        #[status(410)]
+        SessionGone,
+
+        #[error("Pairing code was already consumed.")]
+        #[status(410)]
+        #[openapi(type = "PAIRING_ALREADY_CONSUMED")]
+        PairingAlreadyConsumed,
+
+        // 423: mixed custom body + typed ProblemDetails variants on same status
+        #[error("Custom locked payload.")]
+        #[status(423)]
+        #[openapi(body = CustomConflictBody)]
+        CustomLocked,
+
+        #[error("Resource locked for maintenance.")]
+        #[status(423)]
+        #[error_type("MAINTENANCE_LOCK")]
+        MaintenanceLock,
+
+        #[error("Resource locked for billing review.")]
+        #[status(423)]
+        #[error_type("BILLING_LOCK")]
+        BillingLock,
+    }
+
+    #[openapi(errors(TypedErrorMatrix))]
+    async fn error_matrix_handler() -> laravel::Result<NoContent> {
+        Ok(NoContent)
+    }
+
+    let app = Application::configure()
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_config(|config, _| {
+            config
+                .section_mut::<OpenApiConfig>()
+                .title("Typed Errors API")
+                .version("1.0.0");
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                route.openapi().group(|route| {
+                    route.post("/matrix", error_matrix_handler);
+                });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let spec = openapi_spec(&app).await.to_value().unwrap();
+    let responses = &spec["paths"]["/api/matrix"]["post"]["responses"];
+
+    // 400: single untyped variant -> bare $ref
+    assert_eq!(
+        responses["400"]["content"]["application/problem+json"]["schema"],
+        serde_json::json!({ "$ref": "#/components/schemas/ProblemDetails" })
+    );
+    assert_eq!(
+        responses["400"]["content"]["application/problem+json"]["example"],
+        serde_json::json!({
+            "title": "Bad Request",
+            "status": 400,
+            "detail": "Malformed request."
+        })
+    );
+
+    // 401: single typed variant -> allOf extending ProblemDetails with required 1-element enum + singular example
+    assert_eq!(responses["401"]["description"], "Poll secret is invalid.");
+    assert_eq!(
+        responses["401"]["content"]["application/problem+json"]["schema"],
+        serde_json::json!({
+            "allOf": [
+                { "$ref": "#/components/schemas/ProblemDetails" },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["INVALID_POLL_SECRET"]
+                        }
+                    },
+                    "required": ["type"]
+                }
+            ]
+        })
+    );
+    assert_eq!(
+        responses["401"]["content"]["application/problem+json"]["example"],
+        serde_json::json!({
+            "type": "INVALID_POLL_SECRET",
+            "title": "Unauthorized",
+            "status": 401,
+            "detail": "Poll secret is invalid."
+        })
+    );
+    assert!(
+        responses["401"]["content"]["application/problem+json"]
+            .get("examples")
+            .is_none()
+    );
+
+    // 404: multiple untyped variants -> bare $ref + named examples
+    assert_eq!(
+        responses["404"]["content"]["application/problem+json"]["schema"],
+        serde_json::json!({ "$ref": "#/components/schemas/ProblemDetails" })
+    );
+    assert_eq!(
+        responses["404"]["content"]["application/problem+json"]["examples"]
+            .as_object()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // 409: deduplicated ordered enum + required type + all 3 named examples preserved
+    assert_eq!(
+        responses["409"]["content"]["application/problem+json"]["schema"],
+        serde_json::json!({
+            "allOf": [
+                { "$ref": "#/components/schemas/ProblemDetails" },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["PAIRING_CONFLICT", "WRONG_ORGANIZATION"]
+                        }
+                    },
+                    "required": ["type"]
+                }
+            ]
+        })
+    );
+    let r409_examples = responses["409"]["content"]["application/problem+json"]["examples"]
+        .as_object()
+        .unwrap();
+    assert_eq!(r409_examples.len(), 3);
+    assert!(r409_examples.contains_key("AlreadyApproved"));
+    assert!(r409_examples.contains_key("WrongOrganization"));
+    assert!(r409_examples.contains_key("LockedByOtherOperation"));
+
+    // 410: mixed typed + untyped -> enum present, `type` NOT required
+    let r410_schema = &responses["410"]["content"]["application/problem+json"]["schema"];
+    assert_eq!(
+        r410_schema,
+        &serde_json::json!({
+            "allOf": [
+                { "$ref": "#/components/schemas/ProblemDetails" },
+                {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["PAIRING_EXPIRED", "PAIRING_ALREADY_CONSUMED"]
+                        }
+                    }
+                }
+            ]
+        })
+    );
+    assert!(r410_schema["allOf"][1].get("required").is_none());
+    assert_eq!(
+        responses["410"]["content"]["application/problem+json"]["examples"]
+            .as_object()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // 423: mixed custom body + typed ProblemDetails variants -> oneOf with narrowed ProblemDetails
+    assert_eq!(
+        responses["423"]["content"]["application/problem+json"]["schema"],
+        serde_json::json!({
+            "oneOf": [
+                { "$ref": "#/components/schemas/CustomConflictBody" },
+                {
+                    "allOf": [
+                        { "$ref": "#/components/schemas/ProblemDetails" },
+                        {
+                            "type": "object",
+                            "properties": {
+                                "type": {
+                                    "type": "string",
+                                    "enum": ["MAINTENANCE_LOCK", "BILLING_LOCK"]
+                                }
+                            },
+                            "required": ["type"]
+                        }
+                    ]
+                }
+            ]
+        })
+    );
+    let r423_examples = responses["423"]["content"]["application/problem+json"]["examples"]
+        .as_object()
+        .unwrap();
+    assert_eq!(r423_examples.len(), 2);
+    assert!(r423_examples.contains_key("MaintenanceLock"));
+    assert!(r423_examples.contains_key("BillingLock"));
+
+    // components.schemas.ProblemDetails remains unchanged (`type` optional untyped string)
+    let problem_details = &spec["components"]["schemas"]["ProblemDetails"];
+    assert_eq!(problem_details["properties"]["type"]["type"], "string");
+    assert!(problem_details["properties"]["type"].get("enum").is_none());
+    assert_eq!(
+        problem_details["required"],
+        serde_json::json!(["title", "status", "detail"])
     );
 }

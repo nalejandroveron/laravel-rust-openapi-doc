@@ -935,7 +935,22 @@ mod tests {
                         ResponseSpec::from_media(
                             "- `EXPIRED`: Pairing code expired.\n- `USED`: Pairing code used.",
                             PROBLEM_JSON_MEDIA_TYPE,
-                            MediaTypeSpec::new(json!({ "type": "object" })).named_example(
+                            MediaTypeSpec::new(json!({
+                                "allOf": [
+                                    { "$ref": "#/components/schemas/ProblemDetails" },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "type": {
+                                                "type": "string",
+                                                "enum": ["EXPIRED", "USED"]
+                                            }
+                                        },
+                                        "required": ["type"]
+                                    }
+                                ]
+                            }))
+                            .named_example(
                                 "Expired",
                                 ExampleSpec::new(json!({
                                     "type": "EXPIRED",
@@ -965,9 +980,27 @@ mod tests {
         // Machine identifiers must never be collected
         assert!(!keys.contains("projects_index"));
         assert!(!keys.contains("EXPIRED"));
+        assert!(!keys.contains("USED"));
         assert!(!keys.contains("raw_enum_value"));
         assert!(!keys.contains("email"));
         assert!(!keys.contains("1.0.0"));
+
+        // Translating the spec must not mutate `allOf` enum values
+        let mut translated = spec.clone();
+        visit_spec_texts(&mut translated, VisitMode::Translate, &mut |text| {
+            *text = format!("TR:{text}");
+        });
+        let resp_410 = translated.paths["/projects"]
+            .get
+            .as_ref()
+            .unwrap()
+            .responses["410"]
+            .as_item()
+            .unwrap();
+        assert_eq!(
+            resp_410.content[PROBLEM_JSON_MEDIA_TYPE].schema["allOf"][1]["properties"]["type"]["enum"],
+            json!(["EXPIRED", "USED"])
+        );
     }
 
     #[test]
