@@ -40,6 +40,7 @@ struct ErrorAttrs {
     content_type: Option<String>,
     skip: bool,
     flatten: bool,
+    internal: bool,
 }
 
 impl ErrorAttrs {
@@ -82,6 +83,20 @@ impl ErrorAttrs {
             return Err(syn::Error::new(
                 proc_macro2::Span::call_site(),
                 "`#[openapi(skip)]` and `#[openapi(flatten)]` cannot be combined on the same variant",
+            ));
+        }
+
+        if out.internal && out.skip {
+            return Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                "`#[openapi(internal)]` and `#[openapi(skip)]` cannot be combined on the same variant",
+            ));
+        }
+
+        if out.internal && out.flatten {
+            return Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                "`#[openapi(internal)]` and `#[openapi(flatten)]` cannot be combined on the same variant",
             ));
         }
 
@@ -151,6 +166,15 @@ fn parse_openapi_error_args(
                     ));
                 }
                 out.flatten = true;
+            }
+            "internal" => {
+                if !allow_variant_only {
+                    return Err(syn::Error::new_spanned(
+                        key,
+                        "`#[openapi(internal)]` is only valid on enum variants",
+                    ));
+                }
+                out.internal = true;
             }
             "type" => {
                 if out.error_type.is_some() {
@@ -290,6 +314,47 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                         __out.extend(<#field_ty as ::laravel_rust_openapi_doc::OpenApiErrors>::openapi_errors());
                     });
                     match_arms.push(match_arm);
+                    continue;
+                }
+
+                if v_attrs.internal {
+                    let status_tokens = v_attrs
+                        .status
+                        .as_ref()
+                        .map_or_else(|| quote!(500u16), StatusSpec::to_u16_tokens);
+                    let name = v_attrs
+                        .example_name
+                        .clone()
+                        .unwrap_or_else(|| v_ident.to_string());
+                    let detail = v_attrs.openapi_detail.as_deref().or(Some("Server Error"));
+                    let effective_error_type = v_attrs.error_type.as_deref();
+                    let v_doc = v_attrs
+                        .openapi_description
+                        .clone()
+                        .or_else(|| extract_doc_comment(&variant.attrs))
+                        .or_else(|| Some("Internal Server Error".to_owned()));
+
+                    stmts.push(build_variant_push_stmt(
+                        &status_tokens,
+                        &name,
+                        detail,
+                        effective_error_type,
+                        v_doc.as_deref(),
+                        v_attrs.body.as_deref(),
+                        v_attrs.content_type.as_deref(),
+                    ));
+
+                    let pat = match variant.fields {
+                        Fields::Named(_) => quote!(Self::#v_ident { .. }),
+                        Fields::Unnamed(_) => quote!(Self::#v_ident(..)),
+                        Fields::Unit => quote!(Self::#v_ident),
+                    };
+                    let et_expr = if let Some(et) = effective_error_type {
+                        quote!(::core::option::Option::Some(#et))
+                    } else {
+                        quote!(::core::option::Option::None)
+                    };
+                    match_arms.push(quote!(#pat => #et_expr,));
                     continue;
                 }
 
@@ -575,6 +640,186 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("duplicate")
+        );
+    }
+
+    #[test]
+    fn expands_internal_variant_with_safe_defaults_and_ignores_thiserror_format() {
+        let input: DeriveInput = syn::parse_quote! {
+            pub enum RunnerPairingError {
+                #[error("Invalid pairing poll secret.")]
+                #[status(401)]
+                #[error_type("INVALID_POLL_SECRET")]
+                InvalidPollSecret,
+
+                #[error("{0}")]
+                #[openapi(internal)]
+                Internal(laravel::Error),
+
+                #[error(transparent)]
+                #[openapi(internal)]
+                TransparentInternal(laravel::Error),
+            }
+        };
+
+        let rendered = expand(&input)
+            .expect("valid OpenApiErrors enum with internal variants")
+            .to_string();
+        assert!(rendered.contains("500u16 , \"Internal\""));
+        assert!(rendered.contains("500u16 , \"TransparentInternal\""));
+        assert!(rendered.contains(". detail (\"Server Error\")"));
+        assert!(rendered.contains(". description (\"Internal Server Error\")"));
+        assert!(!rendered.contains("{0}"));
+        assert!(!rendered.contains("find_error_variants"));
+        assert!(rendered.contains("Self :: Internal (..) => :: core :: option :: Option :: None"));
+        assert!(
+            rendered.contains(
+                "Self :: TransparentInternal (..) => :: core :: option :: Option :: None"
+            )
+        );
+    }
+
+    #[test]
+    fn expands_internal_variant_without_thiserror_attribute() {
+        let input: DeriveInput = syn::parse_quote! {
+            pub enum ManualDisplayError {
+                #[openapi(internal)]
+                Unexpected,
+            }
+        };
+
+        let rendered = expand(&input)
+            .expect("valid OpenApiErrors enum without #[error(...)]")
+            .to_string();
+        assert!(rendered.contains("500u16 , \"Unexpected\""));
+        assert!(rendered.contains(". detail (\"Server Error\")"));
+        assert!(rendered.contains(". description (\"Internal Server Error\")"));
+        assert!(rendered.contains("Self :: Unexpected => :: core :: option :: Option :: None"));
+    }
+
+    #[test]
+    fn expands_internal_variant_respecting_explicit_overrides() {
+        let input: DeriveInput = syn::parse_quote! {
+            pub enum OverrideError {
+                #[error("{0}")]
+                #[openapi(
+                    internal,
+                    status = 503,
+                    detail = "Service temporarily unavailable.",
+                    description = "Upstream dependency failure.",
+                    type = "UPSTREAM_FAILURE",
+                    example_name = "UpstreamUnavailable",
+                    body = CustomErrorDto,
+                    content_type = "application/vnd.error+json"
+                )]
+                Upstream(laravel::Error),
+
+                /// Unexpected storage failure.
+                #[error("{0}")]
+                #[status(502)]
+                #[openapi(internal)]
+                Storage(laravel::Error),
+            }
+        };
+
+        let rendered = expand(&input)
+            .expect("valid OpenApiErrors enum with internal overrides")
+            .to_string();
+        assert!(!rendered.contains("{0}"));
+        assert!(rendered.contains("503u16 , \"UpstreamUnavailable\""));
+        assert!(rendered.contains(". detail (\"Service temporarily unavailable.\")"));
+        assert!(rendered.contains(". description (\"Upstream dependency failure.\")"));
+        assert!(rendered.contains(". error_type (\"UPSTREAM_FAILURE\")"));
+        assert!(rendered.contains("CustomErrorDto"));
+        assert!(rendered.contains(". content_type (\"application/vnd.error+json\")"));
+        assert!(rendered.contains(
+            "Self :: Upstream (..) => :: core :: option :: Option :: Some (\"UPSTREAM_FAILURE\")"
+        ));
+
+        assert!(rendered.contains("502u16 , \"Storage\""));
+        assert!(rendered.contains(". detail (\"Server Error\")"));
+        assert!(rendered.contains(". description (\"Unexpected storage failure.\")"));
+        assert!(rendered.contains("Self :: Storage (..) => :: core :: option :: Option :: None"));
+    }
+
+    #[test]
+    fn internal_variant_does_not_inherit_container_status_or_error_type() {
+        let input: DeriveInput = syn::parse_quote! {
+            #[status(400)]
+            #[error_type("CONTAINER_CODE")]
+            pub enum ContainerDefaultsError {
+                #[error("Bad payload.")]
+                BadPayload,
+
+                #[error("{0}")]
+                #[openapi(internal)]
+                Internal(laravel::Error),
+            }
+        };
+
+        let rendered = expand(&input)
+            .expect("valid OpenApiErrors enum with container defaults")
+            .to_string();
+        assert!(rendered.contains("400u16 , \"BadPayload\""));
+        assert!(rendered.contains("500u16 , \"Internal\""));
+        assert!(rendered.contains(
+            "Self :: BadPayload => :: core :: option :: Option :: Some (\"CONTAINER_CODE\")"
+        ));
+        assert!(rendered.contains("Self :: Internal (..) => :: core :: option :: Option :: None"));
+        // Container error_type must only appear on BadPayload, not on Internal
+        assert_eq!(rendered.matches("CONTAINER_CODE").count(), 2);
+    }
+
+    #[test]
+    fn rejects_invalid_internal_attribute_usage() {
+        let on_struct: DeriveInput = syn::parse_quote! {
+            #[openapi(internal)]
+            pub struct InternalStruct;
+        };
+        assert!(
+            expand(&on_struct)
+                .unwrap_err()
+                .to_string()
+                .contains("only valid on enum variants")
+        );
+
+        let on_enum_container: DeriveInput = syn::parse_quote! {
+            #[openapi(internal)]
+            pub enum InternalEnum {
+                One,
+            }
+        };
+        assert!(
+            expand(&on_enum_container)
+                .unwrap_err()
+                .to_string()
+                .contains("only valid on enum variants")
+        );
+
+        let with_skip: DeriveInput = syn::parse_quote! {
+            pub enum InternalSkip {
+                #[openapi(internal, skip)]
+                Internal(laravel::Error),
+            }
+        };
+        assert!(
+            expand(&with_skip)
+                .unwrap_err()
+                .to_string()
+                .contains("cannot be combined")
+        );
+
+        let with_flatten: DeriveInput = syn::parse_quote! {
+            pub enum InternalFlatten {
+                #[openapi(internal, flatten)]
+                Internal(laravel::Error),
+            }
+        };
+        assert!(
+            expand(&with_flatten)
+                .unwrap_err()
+                .to_string()
+                .contains("cannot be combined")
         );
     }
 }

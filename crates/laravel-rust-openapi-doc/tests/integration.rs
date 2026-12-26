@@ -9601,3 +9601,128 @@ async fn emits_typed_error_type_enums_in_problem_details_error_schemas() {
         serde_json::json!(["title", "status", "detail"])
     );
 }
+
+#[tokio::test]
+async fn documents_internal_error_variants_deduplicates_across_enums_and_collects_localization() {
+    use laravel::errors::Status;
+    use laravel_rust_openapi_doc::{OpenApiErrors, collect_translatable_strings};
+
+    #[allow(dead_code)]
+    #[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+    enum FirstInternalError {
+        #[error("Invalid pairing poll secret.")]
+        #[status(401)]
+        #[error_type("INVALID_POLL_SECRET")]
+        InvalidPollSecret,
+
+        #[error("{0}")]
+        #[openapi(internal)]
+        Internal(laravel::Error),
+    }
+
+    #[allow(dead_code)]
+    #[derive(Debug, thiserror::Error, Status, OpenApiErrors)]
+    #[status(400)]
+    #[error_type("SECOND_CONTAINER_TYPE")]
+    enum SecondInternalError {
+        #[error("Invalid request state.")]
+        BadState,
+
+        #[error("{0}")]
+        #[openapi(internal)]
+        Internal(laravel::Error),
+    }
+
+    #[openapi(errors(FirstInternalError))]
+    async fn single_internal_handler() -> laravel::Result<NoContent> {
+        Ok(NoContent)
+    }
+
+    #[openapi(errors(FirstInternalError, SecondInternalError))]
+    async fn combined_internal_handler() -> laravel::Result<NoContent> {
+        Ok(NoContent)
+    }
+
+    // Verify runtime `OpenApiErrors::error_type` returns `None` for internal variants, even when
+    // the container declares a default `#[error_type(...)]`.
+    let first_internal = FirstInternalError::Internal(laravel::Error::msg("db connection refused"));
+    assert_eq!(first_internal.error_type(), None);
+    let second_internal = SecondInternalError::Internal(laravel::Error::msg("secret stack trace"));
+    assert_eq!(second_internal.error_type(), None);
+    assert_eq!(
+        SecondInternalError::BadState.error_type(),
+        Some("SECOND_CONTAINER_TYPE")
+    );
+
+    let app = Application::configure()
+        .with_providers(|p| {
+            p.add(LaravelRustOpenApiProvider);
+        })
+        .with_config(|config, _| {
+            config
+                .section_mut::<OpenApiConfig>()
+                .title("Internal Errors API")
+                .version("1.0.0");
+        })
+        .with_routing(|r, _| {
+            r.api(|route| {
+                route.openapi().group(|route| {
+                    route.post("/internal/single", single_internal_handler);
+                    route.post("/internal/combined", combined_internal_handler);
+                });
+            });
+        })
+        .with_openapi()
+        .create();
+
+    let typed_spec = openapi_spec(&app).await;
+    let spec = typed_spec.to_value().unwrap();
+
+    // Both single and combined routes should emit the exact same single deduplicated 500 response
+    for path in ["/api/internal/single", "/api/internal/combined"] {
+        let r500 = &spec["paths"][path]["post"]["responses"]["500"];
+        assert_eq!(r500["description"], "Internal Server Error");
+        let media = &r500["content"]["application/problem+json"];
+        assert_eq!(
+            media["schema"],
+            serde_json::json!({ "$ref": "#/components/schemas/ProblemDetails" })
+        );
+        assert_eq!(
+            media["example"],
+            serde_json::json!({
+                "title": "Internal Server Error",
+                "status": 500,
+                "detail": "Server Error"
+            })
+        );
+        // Must NOT emit multiple named examples (`Internal` / `Internal_2`)
+        assert!(media.get("examples").is_none());
+    }
+
+    // Ensure `{0}` never leaked anywhere into the generated spec
+    let rendered_spec = serde_json::to_string(&spec).unwrap();
+    assert!(!rendered_spec.contains("{0}"));
+
+    // Verify `SecondInternalError`'s non-internal variant still used container-level 400 + error_type
+    let r400 = &spec["paths"]["/api/internal/combined"]["post"]["responses"]["400"];
+    assert_eq!(
+        r400["content"]["application/problem+json"]["example"],
+        serde_json::json!({
+            "type": "SECOND_CONTAINER_TYPE",
+            "title": "Bad Request",
+            "status": 400,
+            "detail": "Invalid request state."
+        })
+    );
+
+    // Verify localization collects both "Internal Server Error" and "Server Error"
+    let translatable = collect_translatable_strings(&typed_spec);
+    assert!(
+        translatable.contains("Internal Server Error"),
+        "expected \"Internal Server Error\" in translatable strings: {translatable:?}"
+    );
+    assert!(
+        translatable.contains("Server Error"),
+        "expected \"Server Error\" in translatable strings: {translatable:?}"
+    );
+}

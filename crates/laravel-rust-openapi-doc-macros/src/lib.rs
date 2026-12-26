@@ -87,7 +87,13 @@ pub fn derive_openapi_schema(input: TokenStream) -> TokenStream {
 /// - `#[error_type("INVALID_POLL_SECRET")]` (or `#[openapi(type = "INVALID_POLL_SECRET")]`) as
 ///   the RFC 9457 `type` field (emitted in both OpenAPI examples and runtime `application/problem+json`
 ///   responses)
-/// - `///` doc comments and `#[openapi(description = "...", detail = "...", example_name = "...", body = CustomDto, content_type = "...", skip, flatten)]`
+/// - `#[openapi(internal)]` on catch-all internal error variants (such as
+///   `#[error("{0}")] #[openapi(internal)] Internal(laravel::Error)`) to emit a safe `500`
+///   RFC 9457 response with `detail = "Server Error"` and `description = "Internal Server Error"`
+///   without leaking `#[error("...")]` placeholders or inheriting container-level status/error
+///   types (explicit variant-level `status`, `detail`, `description`, `///` doc comments, `type`,
+///   `body`, `content_type`, and `example_name` overrides still win)
+/// - `///` doc comments and `#[openapi(description = "...", detail = "...", example_name = "...", body = CustomDto, content_type = "...", skip, flatten, internal)]`
 ///
 /// Non-generic types automatically register themselves via `inventory` so concrete
 /// `Result<T, MyError>` return types infer all error responses without handler annotations, and

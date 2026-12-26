@@ -24,7 +24,8 @@ Add `#[derive(OpenApiErrors)]` alongside `thiserror::Error` and `laravel::errors
 | `#[error_type("...")]` / `#[openapi(type = "...")]` | Sets machine-readable RFC 9457 `type` in OpenAPI `allOf` response schemas (`enum`), examples, and runtime responses (`OpenApiErrors::error_type(&self)`) |
 | `///` doc comment / `#[openapi(description = "...")]` | Sets OpenAPI response description (falls back to `detail`, then HTTP reason phrase) |
 | `#[openapi(example_name = "...")]` | Overrides the named example key when multiple variants share a status code (defaults to variant name) |
-| `#[openapi(skip)]` | Excludes internal variants from the spec |
+| `#[openapi(internal)]` | Documents a catch-all internal variant as a safe `500` RFC 9457 response (`detail = "Server Error"`, `description = "Internal Server Error"`), ignoring `#[error("...")]` / `#[error(transparent)]` and container-level `#[status]` / `#[error_type]` while still honoring explicit variant-level overrides |
+| `#[openapi(skip)]` | Excludes a variant from the spec completely |
 | `#[openapi(flatten)]` / `#[error(transparent)]` | Delegates variants & runtime `error_type` to an inner `OpenApiErrors` type; on non-generic enums, `#[error(transparent)]` without `#[status(...)]` auto-discovers registered inner errors via `inventory` |
 | `#[openapi(body = CustomDto)]` / `#[openapi(content_type = "...")]` | Overrides body schema and optional media type (mixed schemas under the same status merge via `oneOf`) |
 
@@ -55,9 +56,9 @@ pub enum RunnerPairingError {
     #[openapi(type = "ALREADY_APPROVED")]
     AlreadyApproved,
 
-    #[error("Internal database failure")]
-    #[openapi(skip)]
-    Internal,
+    #[error("{0}")]
+    #[openapi(internal)]
+    Internal(laravel::Error),
 }
 
 #[derive(Debug, thiserror::Error, Status, OpenApiErrors)]

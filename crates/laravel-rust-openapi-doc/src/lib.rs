@@ -57,9 +57,10 @@
 //! (`ProblemDetails`, and `ValidationError` with `errors` for `422` validation failures).
 //!
 //! Derive [`OpenApiErrors`] alongside `thiserror::Error` and `laravel::errors::Status` (with
-//! optional `#[error_type("...")]`, `#[openapi(skip)]`, `#[openapi(flatten)]`, or
-//! `#[openapi(body = ...)]`) to document domain errors automatically from concrete
-//! `Result<T, MyError>` return types or via `#[openapi(errors(MyError))]` / `.errors::<MyError>()`.
+//! optional `#[error_type("...")]`, `#[openapi(internal)]`, `#[openapi(skip)]`,
+//! `#[openapi(flatten)]`, or `#[openapi(body = ...)]`) to document domain errors automatically
+//! from concrete `Result<T, MyError>` return types or via `#[openapi(errors(MyError))]` /
+//! `.errors::<MyError>()`.
 
 pub mod builder;
 pub mod config;

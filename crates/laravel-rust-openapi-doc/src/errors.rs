@@ -101,8 +101,19 @@ impl OpenApiErrorVariant {
 ///     #[error("This pairing code has expired.")]
 ///     #[status(410)]
 ///     Expired,
+///
+///     #[error("{0}")]
+///     #[openapi(internal)]
+///     Internal(laravel::Error),
 /// }
 /// ```
+///
+/// Mark catch-all internal variants (such as `#[error("{0}")] Internal(laravel::Error)`) with
+/// `#[openapi(internal)]` to document a safe `500` RFC 9457 `application/problem+json` response
+/// (`detail = "Server Error"`, `description = "Internal Server Error"`) without leaking format
+/// placeholders or inheriting container-level `#[status(...)]` / `#[error_type(...)]`. Explicit
+/// variant-level overrides (`status`, `detail`, `description`, `///` doc comments, `type`,
+/// `body`, `content_type`, `example_name`) remain supported.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not implement `OpenApiErrors`",
     label = "cannot document errors from `{Self}`",
